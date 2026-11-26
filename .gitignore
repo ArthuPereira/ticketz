@@ -1,5 +1,6 @@
 # Segredos e configuração local
 .env*
+!.env.example
 *.tfvars
 *.tfvars.json
 
@@ -23,6 +24,5 @@ __pycache__/
 *.so
 .pytest_cache/
 
-.python-version
 .venv/
 .uv/

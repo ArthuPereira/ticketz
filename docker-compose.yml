@@ -211,6 +211,22 @@ services:
       dynamodb:
         condition: service_started
 
+  locust:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ticketz-locust
+    profiles: ["load"]
+    ports:
+      - "${LOCUST_PORT:-8089}:8089"
+    volumes:
+      - ./tests:/app/tests:ro
+    environment:
+      USE_AUTO_SCALING_SHAPE: ${USE_AUTO_SCALING_SHAPE:-0}
+    command: ["locust", "-f", "tests/load/locustfile.py", "--host", "http://api:8000"]
+    depends_on:
+      - api
+
 volumes:
   postgres_data:
   valkey_data:

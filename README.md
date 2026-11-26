@@ -275,15 +275,36 @@ Por padrão, a API protege cadastro/login (`10 req/min` por IP) e compras (`15 r
 - **Para testar a proteção contra rajadas (Rate Limiting em ação)**:
   - Mantenha `RATE_LIMIT_ENABLED=true` no `.env` com os limites padrão.
 
-#### Executando o Locust
-Com a stack rodando em `http://localhost:8000`:
-```bash
-# Interface Web do Locust (http://localhost:8089)
-uv run locust -f tests/load/locustfile.py --host http://localhost:8000
+#### Executando o Locust (Passo a Passo com Interface Gráfica)
 
-# Ou modo automatizado headless
-USE_AUTO_SCALING_SHAPE=1 uv run locust -f tests/load/locustfile.py --host http://localhost:8000 --headless
-```
+1. **Inicie o servidor do Locust** (com a stack rodando em `http://localhost:8000`):
+   ```bash
+   # Via uv no host:
+   uv run locust -f tests/load/locustfile.py --host http://localhost:8000
+
+   # Ou via Docker Compose (sem depender do Python local):
+   docker compose --profile load up --build locust
+   ```
+
+2. **Acesse a Interface Web do Locust no navegador**:
+   - Abra **`http://localhost:8089`**
+
+3. **Configure e inicie o teste na tela inicial**:
+   - **Number of users (peak concurrency)**: quantidade de usuários simultâneos (ex.: `50` ou `250`).
+   - **Ramp up (users started/second)**: taxa de entrada de novos usuários por segundo (ex.: `10` ou `25`).
+   - **Host**: já virá preenchido automaticamente (`http://localhost:8000` via `uv` ou `http://api:8000` via Docker).
+   - Clique em **Start** (ou **Start swarming**).
+   - *(O script cria automaticamente eventos com estoque alto caso o banco tenha menos de 5.000 ingressos disponíveis e passa a simular vitrine, ranking Em Alta, conteúdo rico no DynamoDB, compra assíncrona via RabbitMQ e download de PDFs no Garage).*
+
+4. **Acompanhe as métricas em tempo real**:
+   - **Statistics**: RPS (requisições/segundo), tempo médio/mediano/p95 de resposta por rota e total de requisições.
+   - **Charts**: gráficos em tempo real de RPS, tempo de resposta (ms) e número de usuários ativos.
+   - **Failures / Exceptions**: eventuais falhas inesperadas (respostas `409` de ingresso esgotado/duplicado e `429` de Rate Limit já são tratadas pelo script como comportamento esperado da regra de negócio).
+
+5. **Modo Headless (Opcional — sem interface gráfica, direto no terminal)**:
+   ```bash
+   USE_AUTO_SCALING_SHAPE=1 uv run locust -f tests/load/locustfile.py --host http://localhost:8000 --headless
+   ```
 
 > Ao finalizar o teste de estresse, lembre-se de voltar `RATE_LIMIT_ENABLED=true` no `.env` e rodar `docker compose up -d api`.
 

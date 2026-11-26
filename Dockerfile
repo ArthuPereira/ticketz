@@ -18,12 +18,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-install-project
 
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY src ./src
 COPY worker ./worker
+COPY tests ./tests
 COPY --from=frontend-builder /frontend/dist ./frontend/dist
 
 EXPOSE 8000
