@@ -78,6 +78,23 @@ services:
     depends_on:
       - garage
 
+  garage-webui:
+    image: khairul169/garage-webui:1.0.9
+    container_name: ticketz-garage-webui
+    restart: unless-stopped
+    ports:
+      - "${GARAGE_WEBUI_PORT:-3909}:3909"
+    volumes:
+      - ./docker/garage/garage.toml:/etc/garage.toml:ro
+    environment:
+      API_BASE_URL: http://garage:3903
+      API_ADMIN_KEY: ticketz-garage-admin-token
+      S3_ENDPOINT_URL: http://garage:3900
+      S3_REGION: ${STORAGE_REGION:-us-east-1}
+    depends_on:
+      garage-init:
+        condition: service_completed_successfully
+
   dynamodb:
     image: amazon/dynamodb-local:latest
     container_name: ticketz-dynamodb

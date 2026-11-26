@@ -11,7 +11,7 @@ Arquitetura completa de venda e emissão assíncrona de ingressos executando via
 | **Banco Relacional** | **PostgreSQL 16 (`postgres:16-alpine`)** | Persistência transacional (ACID) de usuários, eventos e ingressos com controle de concorrência. | `5432` |
 | **Cache, Ranking & Rate Limit** | **Valkey 8 (`valkey/valkey:8-alpine`)** | Cache-aside interno, ranking **"Em Alta"** em tempo real (Sorted Sets) e **Rate Limiting** distribuído por rota. | `6379` |
 | **Mensageria e Filas** | **RabbitMQ 4 (`rabbitmq:4-management-alpine`)** | Exchange `ticketz.tickets`, fila principal `ticketz.ticket.processing`, controle de retries (`x-attempt`) e DLQ (`ticketz.ticket.processing.dlq`). | `5672` / `15672` (UI) |
-| **Object Storage** | **Garage (`dxflrs/garage:v1.0.1`)** | Armazenamento de objetos open-source para banners de eventos e PDFs de ingressos com presigned URLs. | `3900` (API) / `3903` (Admin) |
+| **Object Storage** | **Garage (`dxflrs/garage:v1.0.1`)** | Armazenamento de objetos open-source para banners de eventos e PDFs de ingressos com presigned URLs. | `3900` (API) / `3903` (Admin) / `3909` (Web UI) |
 | **Conteúdo Rico (NoSQL)** | **DynamoDB Local (`amazon/dynamodb-local`)** | Único serviço AWS em uso: armazena documentos flexíveis/schemaless por evento (`ticketz-event-content`: tags, programação, FAQ, regras e campos extras). | `8001` (`8000` interno) |
 
 ```mermaid
@@ -110,6 +110,7 @@ docker compose ps
 - **Documentação Swagger UI**: `http://localhost:8000/docs`
 - **Health & Readiness Check**: `http://localhost:8000/health/ready`
 - **Painel de Gerenciamento do RabbitMQ**: `http://localhost:15672` (usuário: `guest`, senha: `guest`)
+- **Painel Web do Garage (Buckets e Arquivos)**: `http://localhost:3909`
 
 ---
 
@@ -119,7 +120,7 @@ Caso queira rodar apenas os serviços de infraestrutura no Docker e executar API
 
 1. **Subir apenas a infraestrutura**:
    ```bash
-   docker compose up -d postgres valkey rabbitmq garage garage-init dynamodb
+   docker compose up -d postgres valkey rabbitmq garage garage-init garage-webui dynamodb
    ```
 
 2. **Executar as migrações do banco relacional (Alembic)**:
@@ -199,15 +200,17 @@ docker compose exec valkey valkey-cli TTL "ratelimit:auth_login:ip:172.20.0.1"
   ```
 
 #### Garage (Banners e PDFs de Ingressos)
-```bash
-# Verificar status do cluster Garage e buckets provisionados
-docker compose exec garage /garage status
-docker compose exec garage /garage bucket list
-docker compose exec garage /garage bucket info ticketz-files-local
+- **Interface Web (`garage-webui`)**: acesse `http://localhost:3909` → menu **Buckets** → **`ticketz-files-local`** → aba **Browse** para navegar visualmente pelas pastas (`banners/`, `tickets/`), visualizar detalhes e baixar os arquivos.
+- **Via terminal**:
+  ```bash
+  # Verificar status do cluster Garage e buckets provisionados
+  docker compose exec garage /garage status
+  docker compose exec garage /garage bucket list
+  docker compose exec garage /garage bucket info ticketz-files-local
 
-# Listar todos os objetos (banners e PDFs) salvos no bucket
-docker compose exec api python -c "from src.core.storage import get_storage_client; from src.core.settings import settings; resp = get_storage_client().list_objects_v2(Bucket=settings.STORAGE_BUCKET); print('\n'.join(f\"{o['Key']} ({o['Size']} bytes)\" for o in resp.get('Contents', [])) or 'Bucket vazio')"
-```
+  # Listar todos os objetos (banners e PDFs) salvos no bucket
+  docker compose exec api python -c "from src.core.storage import get_storage_client; from src.core.settings import settings; resp = get_storage_client().list_objects_v2(Bucket=settings.STORAGE_BUCKET); print('\n'.join(f\"{o['Key']} ({o['Size']} bytes)\" for o in resp.get('Contents', [])) or 'Bucket vazio')"
+  ```
 
 #### DynamoDB Local (Conteúdo Rico de Eventos)
 ```bash
