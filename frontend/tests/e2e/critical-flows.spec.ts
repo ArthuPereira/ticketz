@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page, Route } from '@playwright/test'
 
-import type { ActionLogPage } from '../../src/types/audit'
-import type { Event, EventPage } from '../../src/types/events'
+import type { Event, EventContent, EventPage } from '../../src/types/events'
 import type { Ticket } from '../../src/types/tickets'
 
 const API_ORIGIN = 'http://localhost:8000'
@@ -62,7 +61,7 @@ function corsHeaders() {
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Origin': APP_ORIGIN,
-    'Access-Control-Expose-Headers': 'X-Cache',
+    'Access-Control-Expose-Headers': 'X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After',
   }
 }
 
@@ -299,7 +298,7 @@ test('usuário se cadastra, compra, acompanha o processamento e baixa o PDF', as
   expect(unexpectedRequests).toEqual([])
 })
 
-test('organizador cria, envia banner, edita, consulta logs e desativa o evento', async ({
+test('organizador cria, envia banner, edita, gerencia conteúdo e desativa o evento', async ({
   page,
 }) => {
   let managedEvent = makeEvent()
@@ -308,33 +307,14 @@ test('organizador cria, envia banner, edita, consulta logs e desativa o evento',
   let updatePayload: Record<string, unknown> | null = null
   const unexpectedRequests: string[] = []
 
-  const auditPage: ActionLogPage = {
-    cursor: null,
-    items: [
-      {
-        acao: 'UPDATE_EVENT',
-        dados: {
-          antes: { local: 'Campus do Pici', nome: 'Festival Ticketz' },
-          depois: { local: 'Centro de Eventos', nome: 'Festival Atualizado' },
-        },
-        entidade: 'evento#42',
-        sk: '2026-10-12T15:00:00Z#update',
-        timestamp: '2026-10-12T15:00:00Z',
-        usuario_id: organizer.id,
-      },
-      {
-        acao: 'CREATE_EVENT',
-        dados: {
-          local: 'Campus do Pici',
-          nome: 'Festival Ticketz',
-          total_ingressos: 100,
-        },
-        entidade: 'evento#42',
-        sk: '2026-10-12T14:00:00Z#create',
-        timestamp: '2026-10-12T14:00:00Z',
-        usuario_id: organizer.id,
-      },
-    ],
+  let eventContent: EventContent = {
+    atualizado_em: null,
+    campos_extras: {},
+    evento_id: 42,
+    faq: [],
+    programacao: [],
+    regras: [],
+    tags: [],
   }
 
   await page.route(`${API_ORIGIN}/**`, async (route) => {
@@ -402,11 +382,30 @@ test('organizador cria, envia banner, edita, consulta logs e desativa o evento',
       return
     }
 
+    if (request.method() === 'GET' && url.pathname === '/eventos/em-alta') {
+      await fulfillJson(route, { items: [] })
+      return
+    }
+
     if (
       request.method() === 'GET' &&
-      url.pathname === '/eventos/42/logs'
+      url.pathname === '/eventos/42/conteudo'
     ) {
-      await fulfillJson(route, auditPage)
+      await fulfillJson(route, eventContent)
+      return
+    }
+
+    if (
+      request.method() === 'PUT' &&
+      url.pathname === '/eventos/42/conteudo'
+    ) {
+      const payload = request.postDataJSON() as Record<string, unknown>
+      eventContent = {
+        ...eventContent,
+        ...(payload as Partial<EventContent>),
+        atualizado_em: '2026-10-12T15:00:00Z',
+      }
+      await fulfillJson(route, eventContent)
       return
     }
 
@@ -469,10 +468,11 @@ test('organizador cria, envia banner, edita, consulta logs e desativa o evento',
   expect(updatePayload).not.toHaveProperty('ativo')
 
   await page.getByRole('link', { name: 'Organizar' }).click()
-  await page.getByRole('link', { name: 'Logs' }).click()
-  await expect(page.getByRole('heading', { name: 'Evento atualizado' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Evento criado' })).toBeVisible()
-  await expect(page.getByText('Nome', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Conteúdo' }).click()
+  await expect(page.getByRole('heading', { name: 'Conteúdo do evento #42' })).toBeVisible()
+  await page.getByPlaceholder('Música, Tecnologia, Presencial').fill('Cloud, Ao Vivo')
+  await page.getByRole('button', { name: 'Salvar conteúdo' }).click()
+  await expect(page.getByText('Conteúdo do evento salvo com sucesso no DynamoDB.')).toBeVisible()
 
   await page.getByRole('link', { name: 'Organizar' }).click()
   await page.getByRole('button', { name: 'Desativar' }).click()

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated, Optional
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -15,21 +15,32 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user_optional, require_organizer
-from src.core.action_log import consultar_logs_evento, registrar_log
 from src.core.cache import (
     get_lista_versao,
     get_or_set,
     invalidar_escrita_evento,
 )
 from src.core.database import get_db
+from src.core.event_content import obter_conteudo_evento, salvar_conteudo_evento
 from src.core.models import Evento, Ingresso, Usuario
+from src.core.rate_limit import rate_limit_by_user
+from src.core.settings import settings
 from src.core.storage import delete_object, gerar_presigned_url, upload_banner
+from src.core.trending import (
+    WEIGHT_VIEW,
+    obter_ids_em_alta,
+    registrar_interacao_evento,
+    remover_evento_trending,
+)
 from src.evento.dependencies import get_evento_do_organizador
 from src.evento.schema import (
-    ActionLogPagina,
+    EventoConteudoResponse,
+    EventoConteudoUpsert,
     EventoCreate,
     EventoPagina,
     EventoResponse,
+    EventoTrendingItem,
+    EventoTrendingResponse,
     EventoUpdate,
     MeuIngressoResumo,
 )
@@ -37,6 +48,11 @@ from src.evento.schema import (
 router = APIRouter(
     prefix="/eventos",
     tags=["Eventos"],
+)
+
+banner_rate_limit = rate_limit_by_user(
+    scope="banner",
+    limit_getter=lambda: settings.RATE_LIMIT_BANNER_PER_MINUTE,
 )
 
 
@@ -69,21 +85,6 @@ async def criar_evento(
     await db.commit()
     await db.refresh(novo_evento)
 
-    # Log de auditoria no DynamoDB
-    await registrar_log(
-        entidade=f"evento#{novo_evento.id}",
-        acao="CREATE_EVENT",
-        usuario_id=current_user.id,
-        dados={
-            "nome": novo_evento.nome,
-            "descricao": novo_evento.descricao,
-            "local": novo_evento.local,
-            "total_ingressos": novo_evento.total_ingressos,
-            "data": novo_evento.data.isoformat(),
-            "organizador_id": novo_evento.organizador_id,
-        },
-    )
-
     # Invalidação do cache Valkey (sobe a versão da lista)
     await invalidar_escrita_evento(novo_evento.id)
 
@@ -101,11 +102,10 @@ async def criar_evento(
 )
 async def listar_eventos(
     db: Annotated[AsyncSession, Depends(get_db)],
-    response: Response,
     limit: Annotated[int, Query(ge=1, le=100, description="Máximo de itens")] = 20,
     offset: Annotated[int, Query(ge=0, description="Deslocamento inicial")] = 0,
 ):
-    """Vitrine pública com cache-aside por versão (TTL 30s) e header X-Cache."""
+    """Vitrine pública com cache-aside interno por versão (TTL 30s)."""
     versao = await get_lista_versao()
     chave_cache = f"eventos:lista:v{versao}:{limit}:{offset}"
 
@@ -136,9 +136,7 @@ async def listar_eventos(
         )
         return pagina.model_dump(mode="json")
 
-    dados, hit = await get_or_set(chave_cache, ttl=30, carregar=carregar_lista)
-    response.headers["X-Cache"] = "HIT" if hit else "MISS"
-
+    dados = await get_or_set(chave_cache, ttl=30, carregar=carregar_lista)
     pagina_resp = EventoPagina(**dados)
 
     # Assina presigned URLs para os banners após a leitura do cache
@@ -147,6 +145,52 @@ async def listar_eventos(
             item.banner_url = gerar_presigned_url(item.banner_key)
 
     return pagina_resp
+
+
+@router.get(
+    "/em-alta",
+    response_model=EventoTrendingResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Listar eventos em alta em tempo real (Sorted Set no Valkey)",
+)
+async def listar_eventos_em_alta(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=20, description="Máximo de eventos em alta")] = 5,
+):
+    """Retorna os eventos ativos e futuros mais populares conforme o Sorted Set no Valkey."""
+    ranked = await obter_ids_em_alta(limit=limit * 3)
+    if not ranked:
+        return EventoTrendingResponse(items=[])
+
+    score_por_id = {ev_id: score for ev_id, score in ranked}
+    ids_ordenados = [ev_id for ev_id, _ in ranked]
+
+    stmt = select(Evento).where(
+        Evento.id.in_(ids_ordenados),
+        Evento.ativo.is_(True),
+        Evento.data > func.now(),
+    )
+    eventos_ativos = list((await db.scalars(stmt)).all())
+    por_id = {ev.id: ev for ev in eventos_ativos}
+
+    items: list[EventoTrendingItem] = []
+    for ev_id in ids_ordenados:
+        ev = por_id.get(ev_id)
+        if ev is None:
+            continue
+        base = EventoResponse.model_validate(ev)
+        if base.banner_key:
+            base.banner_url = gerar_presigned_url(base.banner_key)
+        items.append(
+            EventoTrendingItem(
+                **base.model_dump(),
+                popularidade=score_por_id[ev_id],
+            )
+        )
+        if len(items) >= limit:
+            break
+
+    return EventoTrendingResponse(items=items)
 
 
 @router.get(
@@ -199,11 +243,10 @@ async def listar_meus_eventos(
 async def obter_evento(
     id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    response: Response,
     current_user: Annotated[Usuario | None, Depends(get_current_user_optional)] = None,
 ):
-    """Retorna detalhes de um evento ativo pelo ID com cache-aside (TTL 60s) e header X-Cache.
-    meu_ingresso e presigned banner_url são montados pós-cache."""
+    """Retorna detalhes de um evento ativo pelo ID com cache-aside interno (TTL 60s)
+    e registra visualização (+1) no ranking em alta do Valkey."""
     async def carregar_evento():
         stmt = select(Evento).where(Evento.id == id, Evento.ativo.is_(True))
         result = await db.execute(stmt)
@@ -214,9 +257,7 @@ async def obter_evento(
         return resp_base.model_dump(mode="json")
 
     chave_cache = f"evento:{id}"
-    dados, hit = await get_or_set(chave_cache, ttl=60, carregar=carregar_evento)
-
-    response.headers["X-Cache"] = "HIT" if hit else "MISS"
+    dados = await get_or_set(chave_cache, ttl=60, carregar=carregar_evento)
 
     if dados is None:
         raise HTTPException(
@@ -225,6 +266,9 @@ async def obter_evento(
         )
 
     evento_resp = EventoResponse(**dados)
+
+    # Registra visualização (+1) no Sorted Set de eventos em alta no Valkey
+    await registrar_interacao_evento(id, WEIGHT_VIEW)
 
     # 1. Se usuário autenticado, monta meu_ingresso consultando o banco
     if current_user is not None:
@@ -238,14 +282,6 @@ async def obter_evento(
                 id=ing_row.id,
                 status=ing_row.status,
             )
-
-        # Log de leitura (READ) para usuários identificados
-        await registrar_log(
-            entidade=f"evento#{id}",
-            acao="READ_EVENT",
-            usuario_id=current_user.id,
-            dados={"evento_id": id},
-        )
 
     # 2. Gera URL assinada temporária (1h)
     if evento_resp.banner_key:
@@ -268,7 +304,6 @@ async def atualizar_evento(
     """Atualização parcial do evento. Não permite alterar total_ingressos na v1."""
     campos_atualizar = evento_in.model_dump(exclude_unset=True)
 
-    dados_anteriores = {k: getattr(evento, k) for k in campos_atualizar.keys()}
     for campo, valor in campos_atualizar.items():
         setattr(evento, campo, valor)
 
@@ -276,16 +311,6 @@ async def atualizar_evento(
 
     await db.commit()
     await db.refresh(evento)
-
-    dados_novos = {k: getattr(evento, k) for k in campos_atualizar.keys()}
-
-    # Log no DynamoDB com antes e depois
-    await registrar_log(
-        entidade=f"evento#{evento.id}",
-        acao="UPDATE_EVENT",
-        usuario_id=evento.organizador_id,
-        dados={"antes": dados_anteriores, "depois": dados_novos},
-    )
 
     # Invalidação do cache Valkey
     await invalidar_escrita_evento(evento.id)
@@ -311,16 +336,9 @@ async def deletar_evento(
 
     await db.commit()
 
-    # Log no DynamoDB
-    await registrar_log(
-        entidade=f"evento#{evento.id}",
-        acao="DELETE_EVENT",
-        usuario_id=evento.organizador_id,
-        dados={"nome": evento.nome, "organizador_id": evento.organizador_id},
-    )
-
-    # Invalidação do cache Valkey
+    # Invalidação do cache e remoção do ranking em alta no Valkey
     await invalidar_escrita_evento(evento.id)
+    await remover_evento_trending(evento.id)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -330,6 +348,7 @@ async def deletar_evento(
     response_model=EventoResponse,
     status_code=status.HTTP_200_OK,
     summary="Upload de imagem de banner para o evento (apenas dono)",
+    dependencies=[Depends(banner_rate_limit)],
 )
 async def post_banner_evento(
     evento: Annotated[Evento, Depends(get_evento_do_organizador)],
@@ -348,7 +367,7 @@ async def post_banner_evento(
     try:
         await db.commit()
         await db.refresh(evento)
-    except Exception as e:
+    except Exception:
         await db.rollback()
         # Se o commit falhar, remove o objeto recém-criado para evitar órfão
         await delete_object(nova_key)
@@ -361,14 +380,6 @@ async def post_banner_evento(
     if antigo_key and antigo_key != nova_key:
         await delete_object(antigo_key)
 
-    # Log de auditoria no DynamoDB
-    await registrar_log(
-        entidade=f"evento#{evento.id}",
-        acao="UPLOAD_BANNER",
-        usuario_id=evento.organizador_id,
-        dados={"banner_key": nova_key},
-    )
-
     # Invalidação do cache Valkey
     await invalidar_escrita_evento(evento.id)
 
@@ -378,16 +389,41 @@ async def post_banner_evento(
 
 
 @router.get(
-    "/{id}/logs",
-    response_model=ActionLogPagina,
+    "/{id}/conteudo",
+    response_model=EventoConteudoResponse,
     status_code=status.HTTP_200_OK,
-    summary="Consultar logs de auditoria do evento (apenas dono)",
+    summary="Obter conteúdo rico/schemaless do evento no DynamoDB",
 )
-async def get_logs_evento(
-    evento: Annotated[Evento, Depends(get_evento_do_organizador)],
-    limit: Annotated[int, Query(ge=1, le=100, description="Máximo de itens")] = 20,
-    cursor: Annotated[Optional[str], Query(description="Cursor de paginação")] = None,
+async def get_conteudo_evento(
+    id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """Retorna os logs de auditoria da entidade evento#{id} ordenados dos mais recentes aos mais antigos."""
-    resultado = await consultar_logs_evento(evento_id=evento.id, limit=limit, cursor=cursor)
-    return ActionLogPagina(**resultado)
+    """Retorna o documento flexível (tags, programação, FAQ, regras e campos extras) do evento."""
+    stmt = select(Evento.id).where(Evento.id == id, Evento.ativo.is_(True))
+    exists = (await db.execute(stmt)).scalar_one_or_none()
+    if exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Evento não encontrado",
+        )
+
+    conteudo = await obter_conteudo_evento(id)
+    return EventoConteudoResponse(**conteudo)
+
+
+@router.put(
+    "/{id}/conteudo",
+    response_model=EventoConteudoResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Salvar conteúdo rico/schemaless do evento no DynamoDB (apenas dono)",
+)
+async def put_conteudo_evento(
+    conteudo_in: EventoConteudoUpsert,
+    evento: Annotated[Evento, Depends(get_evento_do_organizador)],
+):
+    """Cria ou atualiza o documento flexível de conteúdo do evento no DynamoDB."""
+    salvo = await salvar_conteudo_evento(
+        evento_id=evento.id,
+        conteudo=conteudo_in.model_dump(),
+    )
+    return EventoConteudoResponse(**salvo)

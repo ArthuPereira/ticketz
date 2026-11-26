@@ -44,7 +44,7 @@ const event: Event = {
 }
 
 function eventResponse(): ApiResponse<Event> {
-  return { cacheStatus: null, data: event, status: 200 }
+  return { data: event, status: 200 }
 }
 
 function Destination() {

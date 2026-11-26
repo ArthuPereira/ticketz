@@ -5,9 +5,10 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.cache import invalidar_evento
 from src.core.models import Evento, Ingresso
 from src.core.queue import publicar_ingresso
-from src.core.stubs import invalidar_cache, registrar_action_log
+from src.core.trending import WEIGHT_PURCHASE, registrar_interacao_evento
 from src.ingresso.exceptions import ErroNegocio
 from src.ingresso.schema import EventoResumo, IngressoResponse
 
@@ -24,7 +25,7 @@ async def comprar_ingresso(
     2. Insere ingresso com ON CONFLICT (evita duplicação do mesmo usuário).
     3. Decrementa estoque atomicamente com UPDATE condicional (evita overbooking).
     4. Confirma transação com commit explícito.
-    5. Publica na fila RabbitMQ, registra action_log e invalida cache."""
+    5. Publica na fila RabbitMQ, pontua no ranking em alta e invalida cache."""
 
     # 1. SELECT evento (ativo, data)
     stmt_ev = select(Evento).where(Evento.id == evento_id)
@@ -103,18 +104,8 @@ async def comprar_ingresso(
             e,
         )
 
-    await registrar_action_log(
-        action="CREATE_TICKET",
-        resource="ingresso",
-        resource_id=ingresso_id,
-        data={
-            "evento_id": evento_id,
-            "usuario_id": usuario_id,
-            "ingresso_id": ingresso_id,
-        },
-    )
-
-    await invalidar_cache(f"evento:{evento_id}")
+    await registrar_interacao_evento(evento_id, WEIGHT_PURCHASE)
+    await invalidar_evento(evento_id)
 
     return IngressoResponse(
         id=ingresso_id,

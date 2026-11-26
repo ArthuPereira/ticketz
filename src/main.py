@@ -6,8 +6,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.auth.router import router as auth_router
-from src.core.action_log import ensure_dynamodb_table
 from src.core.cache import close_cache_client
+from src.core.event_content import ensure_event_content_table
 from src.core.settings import settings
 from src.evento.router import router as evento_router
 from src.health import router as health_router
@@ -20,7 +20,7 @@ ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await ensure_dynamodb_table()
+    await ensure_event_content_table()
     yield
     await close_cache_client()
 
@@ -39,7 +39,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Cache"],
+    expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"],
 )
 
 

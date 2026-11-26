@@ -121,7 +121,7 @@ services:
       STORAGE_BUCKET_BANNERS: ${STORAGE_BUCKET_BANNERS:-ticketz-files-local}
       STORAGE_BUCKET_TICKETS: ${STORAGE_BUCKET_TICKETS:-ticketz-files-local}
       DYNAMODB_ENDPOINT_URL: http://dynamodb:8000
-      DYNAMODB_TABLE: ${DYNAMODB_TABLE:-ticketz-action-logs}
+      DYNAMODB_TABLE: ${DYNAMODB_TABLE:-ticketz-event-content}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-local}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-local}
@@ -172,7 +172,7 @@ services:
       STORAGE_BUCKET_BANNERS: ${STORAGE_BUCKET_BANNERS:-ticketz-files-local}
       STORAGE_BUCKET_TICKETS: ${STORAGE_BUCKET_TICKETS:-ticketz-files-local}
       DYNAMODB_ENDPOINT_URL: http://dynamodb:8000
-      DYNAMODB_TABLE: ${DYNAMODB_TABLE:-ticketz-action-logs}
+      DYNAMODB_TABLE: ${DYNAMODB_TABLE:-ticketz-event-content}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-local}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-local}

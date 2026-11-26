@@ -12,10 +12,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.core.action_log import ensure_dynamodb_table_sync
 from src.core.cache import get_cache_client
 from src.core.database import get_db
-from src.core.dynamodb import get_dynamodb_resource
 from src.core.models import Ingresso, StatusIngresso
 from src.core.queue import declare_rabbitmq_topology, publicar_ingresso, purgar_filas
 from src.core.settings import settings
@@ -49,19 +47,6 @@ app.dependency_overrides[get_db] = override_get_db
 set_worker_session_maker(TestSessionLocal)
 
 
-def _limpar_dynamodb():
-    try:
-        ensure_dynamodb_table_sync()
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        scan = table.scan(ProjectionExpression="entidade, sk")
-        with table.batch_writer() as batch:
-            for item in scan.get("Items", []):
-                batch.delete_item(Key={"entidade": item["entidade"], "sk": item["sk"]})
-    except Exception:
-        pass
-
-
 async def _ler_mensagens_fila(dlq: bool = False) -> list[str]:
     """Lê mensagens disponíveis na fila principal (ou DLQ) do RabbitMQ para asserções em testes."""
     mensagens: list[str] = []
@@ -80,7 +65,7 @@ async def _ler_mensagens_fila(dlq: bool = False) -> list[str]:
 
 @pytest.fixture(autouse=True)
 async def clean_database_cache_and_queue():
-    """Garante tabelas do Postgres, Valkey, DynamoDB e filas do RabbitMQ limpos antes e após cada teste."""
+    """Garante tabelas do Postgres, Valkey e filas do RabbitMQ limpos antes e após cada teste."""
     async with TestSessionLocal() as session:
         await session.execute(
             text(
@@ -95,7 +80,6 @@ async def clean_database_cache_and_queue():
     except Exception:
         pass
 
-    _limpar_dynamodb()
     await purgar_filas()
 
     yield
@@ -113,7 +97,6 @@ async def clean_database_cache_and_queue():
     except Exception:
         pass
 
-    _limpar_dynamodb()
     await purgar_filas()
 
 
@@ -216,7 +199,7 @@ def test_extracao_mensagem_fila():
 
 
 @pytest.mark.asyncio
-async def test_processar_ingresso_sucesso_storage_e_dynamodb():
+async def test_processar_ingresso_sucesso_storage():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -252,18 +235,6 @@ async def test_processar_ingresso_sucesso_storage_e_dynamodb():
         )
         assert head["ContentLength"] > 1000
 
-        # Verifica log TICKET_READY no DynamoDB com usuario_id nulo
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        res_ddb = table.query(
-            KeyConditionExpression=boto3_key("entidade").eq(f"ingresso#{ing_id}")
-        )
-        items = res_ddb.get("Items", [])
-        ticket_ready = next((it for it in items if it["acao"] == "TICKET_READY"), None)
-        assert ticket_ready is not None
-        assert ticket_ready.get("usuario_id") is None
-        assert ticket_ready["dados"]["pdf_key"] == ingresso_db.pdf_key
-
 
 @pytest.mark.asyncio
 async def test_processar_idempotencia_duplicata():
@@ -288,14 +259,10 @@ async def test_processar_idempotencia_duplicata():
         # Segunda execução simulando mensagem duplicada
         await processar(ing_id)
 
-        # Deve haver apenas UM log TICKET_READY no DynamoDB
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        res_ddb = table.query(
-            KeyConditionExpression=boto3_key("entidade").eq(f"ingresso#{ing_id}")
-        )
-        ready_logs = [it for it in res_ddb.get("Items", []) if it["acao"] == "TICKET_READY"]
-        assert len(ready_logs) == 1
+        async with TestSessionLocal() as session:
+            stmt = select(Ingresso).where(Ingresso.id == ing_id)
+            ingresso_db = (await session.execute(stmt)).scalar_one()
+            assert ingresso_db.status == StatusIngresso.READY
 
 
 # =========================================================================
@@ -550,8 +517,3 @@ async def test_reconciliacao_republica_ingressos_pendentes_antigos():
         msgs = await _ler_mensagens_fila()
         assert len(msgs) >= 1
         assert extrair_id(msgs[0]) == ing_id
-
-
-def boto3_key(name: str):
-    from boto3.dynamodb.conditions import Key
-    return Key(name)

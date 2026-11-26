@@ -26,9 +26,9 @@ export const RegisterPage = lazy(() =>
     default: RegisterPage,
   })),
 )
-export const EventAuditPage = lazy(() =>
-  import('../pages/organizer/EventAuditPage').then(({ EventAuditPage }) => ({
-    default: EventAuditPage,
+export const EventContentPage = lazy(() =>
+  import('../pages/organizer/EventContentPage').then(({ EventContentPage }) => ({
+    default: EventContentPage,
   })),
 )
 export const EventCreatePage = lazy(() =>

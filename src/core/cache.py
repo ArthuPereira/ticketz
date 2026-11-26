@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from typing import Any, Awaitable, Callable, Optional, Tuple
+from typing import Any, Awaitable, Callable, Optional
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
@@ -49,34 +49,26 @@ async def get_or_set(
     chave: str,
     ttl: int,
     carregar: Callable[[], Awaitable[Any]],
-) -> Tuple[Any, bool]:
+) -> Any:
     """Padrão cache-aside resiliente.
-    Retorna uma tupla (valor, hit: bool).
-    Se o Valkey estiver fora do ar ou falhar, vai direto ao banco (miss) sem lançar 500."""
+    Se o Valkey estiver fora do ar ou falhar, vai direto ao banco sem lançar 500."""
     cache = get_cache_client()
     try:
         bruto = await cache.get(chave)
         if bruto is not None:
-            try:
-                await cache.incr("cache:hits")
-            except RedisError:
-                pass
-            return json.loads(bruto), True
+            return json.loads(bruto)
     except RedisError as e:
         logger.warning("Valkey indisponível na leitura de '%s': %s. Indo ao banco de dados.", chave, e)
 
-    # Cache miss ou cache com erro: carrega do banco
     valor = await carregar()
 
-    # Se o valor existe, grava no cache (não cacheia 404 / None)
     if valor is not None:
         try:
             await cache.set(chave, json.dumps(valor), ex=ttl)
-            await cache.incr("cache:misses")
         except RedisError as e:
             logger.warning("Valkey indisponível na escrita de '%s': %s.", chave, e)
 
-    return valor, False
+    return valor
 
 
 async def get_lista_versao() -> int:
@@ -116,20 +108,6 @@ async def invalidar_escrita_evento(evento_id: int) -> None:
     apaga a chave individual e incrementa a versão da lista."""
     await invalidar_evento(evento_id)
     await incrementar_versao_lista()
-
-
-async def get_cache_stats() -> dict[str, int]:
-    """Retorna os contadores de hits e misses do cache."""
-    cache = get_cache_client()
-    try:
-        hits = await cache.get("cache:hits")
-        misses = await cache.get("cache:misses")
-        return {
-            "hits": int(hits) if hits else 0,
-            "misses": int(misses) if misses else 0,
-        }
-    except RedisError:
-        return {"hits": 0, "misses": 0}
 
 
 async def check_cache_ready() -> bool:

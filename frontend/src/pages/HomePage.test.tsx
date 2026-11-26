@@ -2,25 +2,25 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ApiResponse } from '../types/api'
 import type { Event, EventPage } from '../types/events'
 import { HomePage } from './HomePage'
 
 const eventApiMocks = vi.hoisted(() => ({
-  getCacheStats: vi.fn(),
   listEvents: vi.fn(),
+  listTrendingEvents: vi.fn(),
 }))
 
 vi.mock('../api/eventos.api', async (importOriginal) => {
   const original = await importOriginal<typeof import('../api/eventos.api')>()
-  return { ...original, listEvents: eventApiMocks.listEvents }
+  return {
+    ...original,
+    listEvents: eventApiMocks.listEvents,
+    listTrendingEvents: eventApiMocks.listTrendingEvents,
+  }
 })
-
-vi.mock('../api/cache.api', () => ({
-  getCacheStats: eventApiMocks.getCacheStats,
-}))
 
 const event: Event = {
   ativo: true,
@@ -41,10 +41,9 @@ const event: Event = {
 
 function createResponse(
   items: Event[],
-  options: { cacheStatus?: 'HIT' | 'MISS'; offset?: number; total?: number } = {},
+  options: { offset?: number; total?: number } = {},
 ): ApiResponse<EventPage> {
   return {
-    cacheStatus: options.cacheStatus ?? 'MISS',
     data: {
       items,
       limit: 12,
@@ -71,13 +70,9 @@ function renderHome() {
 
 describe('HomePage', () => {
   beforeEach(() => {
-    vi.stubEnv('VITE_SHOW_CACHE_DEBUG', 'false')
-    eventApiMocks.getCacheStats.mockReset()
     eventApiMocks.listEvents.mockReset()
-  })
-
-  afterEach(() => {
-    vi.unstubAllEnvs()
+    eventApiMocks.listTrendingEvents.mockReset()
+    eventApiMocks.listTrendingEvents.mockResolvedValue({ items: [] })
   })
 
   it('mostra skeleton enquanto busca a primeira página', () => {
@@ -103,6 +98,19 @@ describe('HomePage', () => {
       'href',
       '/eventos/10',
     )
+  })
+
+  it('exibe a seção Em alta quando existem eventos ranqueados no Valkey', async () => {
+    eventApiMocks.listEvents.mockResolvedValue(createResponse([event]))
+    eventApiMocks.listTrendingEvents.mockResolvedValue({
+      items: [{ ...event, id: 77, nome: 'Show Mais Quente', popularidade: 16 }],
+    })
+
+    renderHome()
+
+    expect(await screen.findByRole('heading', { name: 'Em alta' })).toBeInTheDocument()
+    expect(screen.getByText('Show Mais Quente')).toBeInTheDocument()
+    expect(screen.getByText('16 pts')).toBeInTheDocument()
   })
 
   it('troca banner quebrado pela imagem padrão sem persistir a URL', async () => {
@@ -181,7 +189,6 @@ describe('HomePage', () => {
 
     resolveSecondPage?.(
       createResponse([{ ...event, id: 22, nome: 'Evento da página 2' }], {
-        cacheStatus: 'HIT',
         offset: 12,
         total: 25,
       }),
@@ -191,37 +198,5 @@ describe('HomePage', () => {
     expect(screen.getByLabelText('Paginação dos eventos')).toHaveTextContent(
       'Página 2 de 3',
     )
-  })
-
-  it('mantém o diagnóstico de cache oculto por padrão', async () => {
-    eventApiMocks.listEvents.mockResolvedValue(createResponse([event]))
-
-    renderHome()
-
-    await screen.findByText('Festival Ticketz')
-    expect(
-      screen.queryByLabelText('Diagnóstico de desempenho'),
-    ).not.toBeInTheDocument()
-    expect(eventApiMocks.getCacheStats).not.toHaveBeenCalled()
-  })
-
-  it('mostra HIT e métricas quando o modo de demonstração está ativo', async () => {
-    vi.stubEnv('VITE_SHOW_CACHE_DEBUG', 'true')
-    eventApiMocks.listEvents.mockResolvedValue(
-      createResponse([event], { cacheStatus: 'HIT' }),
-    )
-    eventApiMocks.getCacheStats.mockResolvedValue({
-      hit_rate_percent: 75,
-      hits: 3,
-      misses: 1,
-      total: 4,
-    })
-
-    renderHome()
-
-    const debug = await screen.findByLabelText('Diagnóstico de desempenho')
-    expect(debug).toHaveTextContent('HIT · resposta rápida')
-    await screen.findByText(/Acumulado:/)
-    expect(debug).toHaveTextContent('3 acertos, 1 falha · 75% de acerto')
   })
 })

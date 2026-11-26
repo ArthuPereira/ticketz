@@ -1,6 +1,6 @@
 # Ticketz - Plataforma de Venda e Emissão de Ingressos (Open Source Stack)
 
-Arquitetura completa de venda e emissão assíncrona de ingressos executando 100% via **Docker Compose** com ferramentas **Open Source** (**PostgreSQL**, **Valkey**, **RabbitMQ**, **Garage S3**) e **DynamoDB Local** para auditoria NoSQL.
+Arquitetura completa de venda e emissão assíncrona de ingressos executando 100% via **Docker Compose** com ferramentas **Open Source** (**PostgreSQL**, **Valkey**, **RabbitMQ**, **Garage**) e **DynamoDB Local** (único serviço AWS em uso) para conteúdo rico/schemaless de eventos.
 
 ## Arquitetura dos Serviços
 
@@ -9,27 +9,26 @@ Arquitetura completa de venda e emissão assíncrona de ingressos executando 100
 | **Interface Web & API** | **FastAPI + React SPA (`ticketz-api`)** | Serve o frontend compilado (`frontend/dist`) e os endpoints REST na mesma origem. | `8000` |
 | **Worker Assíncrono** | **Python Worker (`ticketz-worker`)** | Consome eventos de compra no RabbitMQ, gera PDF com QR Code, envia ao Garage e atualiza o status. | - |
 | **Banco Relacional** | **PostgreSQL 16 (`postgres:16-alpine`)** | Persistência transacional (ACID) de usuários, eventos e ingressos com controle de concorrência. | `5432` |
-| **Cache em Memória** | **Valkey 8 (`valkey/valkey:8-alpine`)** | Cache-aside da vitrine e detalhes de eventos, contadores de hits/misses e invalidação por versão. | `6379` |
+| **Cache, Ranking & Rate Limit** | **Valkey 8 (`valkey/valkey:8-alpine`)** | Cache-aside interno, ranking "Em Alta" em tempo real (Sorted Sets) e Rate Limiting distribuído por rota. | `6379` |
 | **Mensageria e Filas** | **RabbitMQ 4 (`rabbitmq:4-management-alpine`)** | Exchange `ticketz.tickets`, fila principal `ticketz.ticket.processing`, controle de retries e DLQ (`ticketz.ticket.processing.dlq`). | `5672` / `15672` (UI) |
-| **Object Storage (S3)** | **Garage (`dxflrs/garage:v1.0.1`)** | Armazenamento de objetos compatível com a API S3 para banners de eventos e PDFs de ingressos. | `3900` (S3) / `3903` (Admin) |
-| **Logs de Auditoria** | **DynamoDB Local (`amazon/dynamodb-local`)** | Banco NoSQL de documentos para trilha de auditoria (`ticketz-action-logs`), provisionado automaticamente na subida. | `8001` (`8000` interno) |
+| **Object Storage** | **Garage (`dxflrs/garage:v1.0.1`)** | Armazenamento de objetos compatível com a API S3 para banners de eventos e PDFs de ingressos. | `3900` (API) / `3903` (Admin) |
+| **Conteúdo Rico (NoSQL)** | **DynamoDB Local (`amazon/dynamodb-local`)** | Banco NoSQL de documentos (único serviço AWS) para conteúdo flexível de eventos (`ticketz-event-content`: tags, programação, FAQ, regras e campos extras). | `8001` (`8000` interno) |
 
 ```mermaid
 graph TD
     User([Usuário / Navegador HTTP]) -->|Porta 8000| API["Container: ticketz-api (FastAPI + Frontend SPA)"]
 
-    subgraph Docker_Compose ["Ambiente Docker Compose (Open Source)"]
+    subgraph Docker_Compose ["Ambiente Docker Compose"]
         API -->|SQL Asyncpg| Postgres[(PostgreSQL 16)]
-        API -->|Cache-Aside| Valkey[(Valkey 8)]
+        API -->|Cache / Trending / Rate Limit| Valkey[(Valkey 8)]
         API -->|Publica Evento AMQP| RMQ_Ex["RabbitMQ Exchange (ticketz.tickets)"]
         RMQ_Ex -->|Routing Key: ticket.purchased| RMQ_Q["RabbitMQ Queue (ticketz.ticket.processing)"]
         RMQ_Q -.->|Excedeu Retries| RMQ_DLQ["RabbitMQ DLQ (ticketz.ticket.processing.dlq)"]
         RMQ_Q -->|Consome Mensagem| Worker["Container: ticketz-worker"]
-        API -->|Upload Banner / Presigned URL| Garage["Garage Object Storage (API S3)"]
+        API -->|Upload Banner / Presigned URL| Garage["Garage Object Storage"]
         Worker -->|Upload PDF QR Code| Garage
         Worker -->|Atualiza Status READY/FAILED| Postgres
-        API -->|Logs de Auditoria| DynamoDB[(DynamoDB Local)]
-        Worker -->|Logs de Auditoria| DynamoDB
+        API -->|Conteúdo Rico Schemaless| DynamoDB[(DynamoDB Local)]
     end
 ```
 
@@ -48,11 +47,11 @@ graph TD
 ├── migrations/              # Migrações do banco de dados relacional (PostgreSQL)
 ├── src/
 │   ├── main.py              # Ponto de entrada da API FastAPI e entrega da SPA
-│   ├── core/                # Configurações, banco, cache (Valkey), fila (RabbitMQ), storage (Garage) e logs (DynamoDB)
-│   ├── auth/                # Autenticação JWT e controle de acesso
-│   ├── evento/              # Gestão de eventos, vitrine cacheada e upload de banners
-│   ├── ingresso/            # Compra atômica, listagem, download via Presigned URL e reprocessamento
-│   └── health.py            # Endpoints /health, /health/ready e /cache/stats
+│   ├── core/                # Configurações, banco, cache/ranking/rate-limit (Valkey), fila (RabbitMQ), storage (Garage) e conteúdo rico (DynamoDB)
+│   ├── auth/                # Autenticação JWT, rate limit e controle de acesso
+│   ├── evento/              # Gestão de eventos, ranking em alta, conteúdo rico e upload de banners
+│   ├── ingresso/            # Compra atômica com rate limit, listagem, download via Presigned URL e reprocessamento
+│   └── health.py            # Endpoints /health e /health/ready
 ├── worker/
 │   ├── __main__.py          # Loop de consumo RabbitMQ, retry com x-attempt, DLQ e reconciliação
 │   ├── handler.py           # Processamento de ingresso, upload de PDF e atualização de status

@@ -8,7 +8,6 @@ import aio_pika
 from aio_pika import DeliveryMode, Message
 from sqlalchemy import select
 
-from src.core.action_log import ensure_dynamodb_table
 from src.core.models import Ingresso, StatusIngresso
 from src.core.queue import (
     ROUTING_KEY_PURCHASED,
@@ -84,8 +83,6 @@ async def loop_worker(
     parar: asyncio.Event, max_iterations: Optional[int] = None
 ) -> None:
     """Loop principal do worker consumindo do RabbitMQ com retry controlado e DLQ."""
-    await ensure_dynamodb_table()
-
     max_tentativas = settings.RABBITMQ_MAX_RETRIES
     iteracoes = 0
 

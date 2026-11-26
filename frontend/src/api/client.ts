@@ -1,4 +1,4 @@
-import type { ApiErrorData, ApiResponse, CacheStatus } from '../types/api'
+import type { ApiErrorData, ApiResponse } from '../types/api'
 import { expireAuthSession, getAuthToken } from '../utils/storage'
 
 export interface ApiRequestOptions<TBody = unknown> {
@@ -10,13 +10,20 @@ export interface ApiRequestOptions<TBody = unknown> {
 
 export class ApiError extends Error implements ApiErrorData {
   readonly detail: unknown
+  readonly retryAfter?: number
   readonly status: number
 
-  constructor(status: number, detail: unknown, message: string) {
+  constructor(
+    status: number,
+    detail: unknown,
+    message: string,
+    retryAfter?: number,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.detail = detail
+    this.retryAfter = retryAfter
   }
 }
 
@@ -66,9 +73,20 @@ function getErrorMessage(detail: unknown, statusText: string): string {
   return statusText || 'Erro na comunicação com a API'
 }
 
-function getCacheStatus(response: Response): CacheStatus | null {
-  const header = response.headers.get('X-Cache')?.toUpperCase()
-  return header === 'HIT' || header === 'MISS' ? header : null
+function getRetryAfter(response: Response, detail: unknown): number | undefined {
+  const headerValue = response.headers.get('Retry-After')
+  if (headerValue) {
+    const parsed = Number(headerValue)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.ceil(parsed)
+    }
+  }
+
+  if (isRecord(detail) && typeof detail.retry_after === 'number' && detail.retry_after > 0) {
+    return Math.ceil(detail.retry_after)
+  }
+
+  return undefined
 }
 
 async function parseResponseBody(response: Response): Promise<unknown> {
@@ -140,12 +158,12 @@ export async function apiRequest<TResponse = void, TBody = unknown>(
       response.status,
       detail,
       getErrorMessage(detail, response.statusText),
+      getRetryAfter(response, detail),
     )
   }
 
   return {
     data: responseBody as TResponse,
     status: response.status,
-    cacheStatus: getCacheStatus(response),
   }
 }

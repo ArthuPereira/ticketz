@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.action_log import check_dynamodb_ready
-from src.core.cache import check_cache_ready, get_cache_stats
+from src.core.cache import check_cache_ready
 from src.core.database import get_db
+from src.core.event_content import check_dynamodb_ready
 
 router = APIRouter(tags=["Health"])
 
@@ -46,18 +46,4 @@ async def readiness_check(
         "postgres": "ok" if postgres_ok else "error",
         "valkey": "ok" if valkey_ok else "error",
         "dynamodb": "ok" if dynamodb_ok else "error",
-    }
-
-
-@router.get("/cache/stats", summary="Métricas de acertos e falhas do cache (Valkey)")
-async def cache_stats():
-    """Retorna contadores de hits e misses do cache Valkey."""
-    stats = await get_cache_stats()
-    total = stats["hits"] + stats["misses"]
-    hit_rate = (stats["hits"] / total * 100) if total > 0 else 0.0
-    return {
-        "hits": stats["hits"],
-        "misses": stats["misses"],
-        "total": total,
-        "hit_rate_percent": round(hit_rate, 2),
     }

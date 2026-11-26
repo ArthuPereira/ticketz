@@ -109,20 +109,31 @@ describe('apiRequest', () => {
     await expect(promise).rejects.toBeInstanceOf(ApiError)
   })
 
-  it('captura o indicador X-Cache quando exposto pelo backend', async () => {
+  it('captura Retry-After quando o backend retorna 429', async () => {
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ items: [] }), {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Cache': 'HIT',
+      new Response(
+        JSON.stringify({
+          detail: {
+            codigo: 'RATE_LIMIT_EXCEDIDO',
+            mensagem: 'Muitas requisições em pouco tempo.',
+            retry_after: 30,
+          },
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': '30',
+          },
+          status: 429,
+          statusText: 'Too Many Requests',
         },
-        status: 200,
-      }),
+      ),
     )
 
-    const result = await apiRequest<{ items: unknown[] }>('/eventos')
-
-    expect(result.cacheStatus).toBe('HIT')
+    await expect(apiRequest('/auth/login', { method: 'POST' })).rejects.toMatchObject({
+      retryAfter: 30,
+      status: 429,
+    })
   })
 
   it('encaminha o sinal de cancelamento para fetch', async () => {

@@ -1,7 +1,5 @@
-import asyncio
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-import json
 from unittest.mock import patch
 from botocore.exceptions import ClientError
 from fastapi import status
@@ -14,10 +12,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.core.action_log import ensure_dynamodb_table_sync
 from src.core.cache import get_cache_client
 from src.core.database import get_db
 from src.core.dynamodb import get_dynamodb_resource
+from src.core.event_content import ensure_event_content_table_sync
 from src.core.settings import settings
 from src.core.storage import get_storage_client
 from src.main import app
@@ -38,13 +36,13 @@ app.dependency_overrides[get_db] = override_get_db
 
 def _limpar_dynamodb():
     try:
-        ensure_dynamodb_table_sync()
+        ensure_event_content_table_sync()
         dynamodb = get_dynamodb_resource()
         table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        scan = table.scan(ProjectionExpression="entidade, sk")
+        scan = table.scan(ProjectionExpression="evento_id")
         with table.batch_writer() as batch:
             for item in scan.get("Items", []):
-                batch.delete_item(Key={"entidade": item["entidade"], "sk": item["sk"]})
+                batch.delete_item(Key={"evento_id": item["evento_id"]})
     except Exception:
         pass
 
@@ -166,7 +164,7 @@ async def test_banner_arquivo_maior_que_5mb_retorna_413():
         _, token = await criar_usuario_e_token(client, "org5mb@teste.com")
         evento = await criar_evento_helper(client, token)
 
-        payload_grande = b"0" * (5 * 1024 * 1024 + 10)  # > 5 MB
+        payload_grande = b"0" * (5 * 1024 * 1024 + 10)
         res = await client.post(
             f"/eventos/{evento['id']}/banner",
             files={"arquivo": ("enorme.png", payload_grande, "image/png")},
@@ -213,14 +211,12 @@ async def test_banner_valido_upload_sucesso_e_presigned_url():
         assert data["banner_url"] is not None
         assert "http" in data["banner_url"]
 
-        # Verifica se o objeto existe no bucket real do Garage
         storage = get_storage_client()
         head = storage.head_object(
             Bucket=settings.storage_bucket_banners, Key=data["banner_key"]
         )
         assert head["ContentLength"] == len(img_bytes)
 
-        # Testa download usando a presigned URL gerada
         async with httpx.AsyncClient() as http_client:
             download_res = await http_client.get(data["banner_url"])
             assert download_res.status_code == 200
@@ -235,7 +231,6 @@ async def test_segundo_upload_remove_objeto_antigo():
         _, token = await criar_usuario_e_token(client, "orgdois@teste.com")
         evento = await criar_evento_helper(client, token)
 
-        # Primeiro upload
         img1 = gerar_imagem_bytes("PNG")
         res1 = await client.post(
             f"/eventos/{evento['id']}/banner",
@@ -244,7 +239,6 @@ async def test_segundo_upload_remove_objeto_antigo():
         )
         key1 = res1.json()["banner_key"]
 
-        # Segundo upload
         img2 = gerar_imagem_bytes("JPEG")
         res2 = await client.post(
             f"/eventos/{evento['id']}/banner",
@@ -255,159 +249,83 @@ async def test_segundo_upload_remove_objeto_antigo():
         assert key1 != key2
 
         storage = get_storage_client()
-        # Novo objeto existe
         head2 = storage.head_object(Bucket=settings.storage_bucket_banners, Key=key2)
         assert head2["ContentLength"] == len(img2)
 
-        # Objeto antigo foi removido
         with pytest.raises(ClientError):
             storage.head_object(Bucket=settings.storage_bucket_banners, Key=key1)
 
 
 # =========================================================================
-# 5B: Valkey e Cache-Aside
+# 5B: Valkey — Ranking Em Alta, Rate Limiting e Degradação Graciosa
 # =========================================================================
 
 
 @pytest.mark.asyncio
-async def test_cache_miss_e_depois_hit_no_get_evento():
+async def test_ranking_em_alta_ordena_por_visualizacoes_e_compras():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        _, token = await criar_usuario_e_token(client, "orgcache@teste.com")
-        evento = await criar_evento_helper(client, token)
-        ev_id = evento["id"]
-
-        # 1ª consulta -> MISS
-        r1 = await client.get(f"/eventos/{ev_id}")
-        assert r1.status_code == 200
-        assert r1.headers.get("X-Cache") == "MISS"
-
-        # 2ª consulta imediata -> HIT
-        r2 = await client.get(f"/eventos/{ev_id}")
-        assert r2.status_code == 200
-        assert r2.headers.get("X-Cache") == "HIT"
-
-
-@pytest.mark.asyncio
-async def test_put_evento_invalida_cache_e_retorna_miss():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token = await criar_usuario_e_token(client, "orgput@teste.com")
-        evento = await criar_evento_helper(client, token)
-        ev_id = evento["id"]
-
-        # Preenche o cache
-        await client.get(f"/eventos/{ev_id}")
-        r_hit = await client.get(f"/eventos/{ev_id}")
-        assert r_hit.headers.get("X-Cache") == "HIT"
-
-        # Atualiza o evento
-        r_put = await client.put(
-            f"/eventos/{ev_id}",
-            json={"nome": "Nome Atualizado pelo Dono"},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert r_put.status_code == 200
-
-        # Nova leitura deve dar MISS com o nome novo
-        r_miss = await client.get(f"/eventos/{ev_id}")
-        assert r_miss.status_code == 200
-        assert r_miss.headers.get("X-Cache") == "MISS"
-        assert r_miss.json()["nome"] == "Nome Atualizado pelo Dono"
-
-        # Leitura seguinte volta a dar HIT
-        r_hit2 = await client.get(f"/eventos/{ev_id}")
-        assert r_hit2.headers.get("X-Cache") == "HIT"
-
-
-@pytest.mark.asyncio
-async def test_compra_invalida_cache_do_detalhe_e_retorna_miss():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token_org = await criar_usuario_e_token(client, "orgcompra@teste.com")
+        _, token_org = await criar_usuario_e_token(client, "orgtrend@teste.com")
         _, token_user = await criar_usuario_e_token(
-            client, "comprador@teste.com", papel="user"
+            client, "usertrend@teste.com", papel="user"
         )
-        evento = await criar_evento_helper(client, token_org, total_ingressos=5)
-        ev_id = evento["id"]
+        ev1 = await criar_evento_helper(client, token_org, nome="Evento Menos Visto")
+        ev2 = await criar_evento_helper(client, token_org, nome="Evento Mais Popular")
 
-        # Aquecer cache
-        await client.get(f"/eventos/{ev_id}")
-        r_hit = await client.get(f"/eventos/{ev_id}")
-        assert r_hit.headers.get("X-Cache") == "HIT"
-        assert r_hit.json()["ingressos_disponiveis"] == 5
+        # 1 visualização em ev1 (+1)
+        await client.get(f"/eventos/{ev1['id']}")
 
-        # Usuário compra ingresso
+        # 1 visualização (+1) + 1 compra (+5) em ev2 = 6 pontos
+        await client.get(f"/eventos/{ev2['id']}")
         r_buy = await client.post(
-            f"/eventos/{ev_id}/ingressos",
+            f"/eventos/{ev2['id']}/ingressos",
             headers={"Authorization": f"Bearer {token_user}"},
         )
-        assert r_buy.status_code == 201
+        assert r_buy.status_code == status.HTTP_201_CREATED
 
-        # Detalhe do evento deve estar invalidado (MISS) e com ingressos = 4
-        r_after = await client.get(f"/eventos/{ev_id}")
-        assert r_after.status_code == 200
-        assert r_after.headers.get("X-Cache") == "MISS"
-        assert r_after.json()["ingressos_disponiveis"] == 4
+        res_trending = await client.get("/eventos/em-alta?limit=5")
+        assert res_trending.status_code == status.HTTP_200_OK
+        items = res_trending.json()["items"]
+        assert len(items) == 2
+        assert items[0]["id"] == ev2["id"]
+        assert items[0]["popularidade"] == 6.0
+        assert items[1]["id"] == ev1["id"]
+        assert items[1]["popularidade"] == 1.0
+
+        # Soft delete remove o evento do ranking
+        await client.delete(
+            f"/eventos/{ev2['id']}",
+            headers={"Authorization": f"Bearer {token_org}"},
+        )
+        res_after = await client.get("/eventos/em-alta?limit=5")
+        ids_after = [it["id"] for it in res_after.json()["items"]]
+        assert ev2["id"] not in ids_after
+        assert ev1["id"] in ids_after
 
 
 @pytest.mark.asyncio
-async def test_criar_evento_incrementa_versao_da_lista():
+async def test_rate_limit_auth_retorna_429_com_headers():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        _, token = await criar_usuario_e_token(client, "orglista@teste.com")
+        with patch.object(settings, "RATE_LIMIT_AUTH_PER_MINUTE", 2):
+            for _ in range(2):
+                r = await client.post(
+                    "/auth/login",
+                    json={"email": "naoexiste@teste.com", "senha": "errada"},
+                )
+                assert r.status_code == status.HTTP_401_UNAUTHORIZED
+                assert r.headers.get("X-RateLimit-Limit") == "2"
 
-        # Lista inicial vazia -> MISS depois HIT
-        r1 = await client.get("/eventos")
-        assert r1.headers.get("X-Cache") == "MISS"
-        assert r1.json()["total"] == 0
-
-        r2 = await client.get("/eventos")
-        assert r2.headers.get("X-Cache") == "HIT"
-
-        # Cria novo evento
-        await criar_evento_helper(client, token, nome="Evento Novo na Vitrine")
-
-        # A lista pública deve responder MISS devido ao incremento da versão
-        r3 = await client.get("/eventos")
-        assert r3.headers.get("X-Cache") == "MISS"
-        assert r3.json()["total"] == 1
-        assert r3.json()["items"][0]["nome"] == "Evento Novo na Vitrine"
-
-
-@pytest.mark.asyncio
-async def test_dois_usuarios_consultando_mesmo_evento_veem_apenas_proprio_meu_ingresso():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token_org = await criar_usuario_e_token(client, "orgmulti@teste.com")
-        _, token_a = await criar_usuario_e_token(client, "user_a@teste.com", papel="user")
-        _, token_b = await criar_usuario_e_token(client, "user_b@teste.com", papel="user")
-
-        evento = await criar_evento_helper(client, token_org)
-        ev_id = evento["id"]
-
-        # Usuário A compra ingresso
-        await client.post(
-            f"/eventos/{ev_id}/ingressos",
-            headers={"Authorization": f"Bearer {token_a}"},
-        )
-
-        # Usuário A consulta o evento -> vê seu ingresso
-        r_a = await client.get(
-            f"/eventos/{ev_id}", headers={"Authorization": f"Bearer {token_a}"}
-        )
-        assert r_a.json()["meu_ingresso"] is not None
-
-        # Usuário B consulta o mesmo evento (mesmo com cache) -> não vê ingresso do A
-        r_b = await client.get(
-            f"/eventos/{ev_id}", headers={"Authorization": f"Bearer {token_b}"}
-        )
-        assert r_b.json()["meu_ingresso"] is None
+            blocked = await client.post(
+                "/auth/login",
+                json={"email": "naoexiste@teste.com", "senha": "errada"},
+            )
+            assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+            assert blocked.headers.get("X-RateLimit-Remaining") == "0"
+            assert int(blocked.headers.get("Retry-After", "0")) >= 1
+            assert blocked.json()["detail"]["codigo"] == "RATE_LIMIT_EXCEDIDO"
 
 
 @pytest.mark.asyncio
@@ -419,20 +337,22 @@ async def test_cache_parado_degrada_graciosamente_e_health_ready_indica_erro():
         evento = await criar_evento_helper(client, token)
         ev_id = evento["id"]
 
-        # Simula falha geral no Valkey
-        with patch("src.core.cache.get_cache_client") as mock_get_cache:
+        with patch("src.core.cache.get_cache_client") as mock_get_cache, patch(
+            "src.core.trending.get_cache_client", return_value=mock_get_cache.return_value
+        ), patch(
+            "src.core.rate_limit.get_cache_client", return_value=mock_get_cache.return_value
+        ):
             mock_cache = mock_get_cache.return_value
             mock_cache.get.side_effect = RedisError("Connection refused")
             mock_cache.set.side_effect = RedisError("Connection refused")
+            mock_cache.zincrby.side_effect = RedisError("Connection refused")
+            mock_cache.incr.side_effect = RedisError("Connection refused")
             mock_cache.ping.side_effect = RedisError("Connection refused")
 
-            # A rota deve responder 200 normalmente com os dados do banco
             res = await client.get(f"/eventos/{ev_id}")
             assert res.status_code == 200
-            assert res.headers.get("X-Cache") == "MISS"
             assert res.json()["nome"] == evento["nome"]
 
-            # Health ready deve indicar 503 com valkey em erro
             hr = await client.get("/health/ready")
             assert hr.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
             dados_hr = hr.json()
@@ -442,161 +362,81 @@ async def test_cache_parado_degrada_graciosamente_e_health_ready_indica_erro():
 
 
 # =========================================================================
-# 5C: DynamoDB e Logs de Ações
+# 5C: DynamoDB — Conteúdo Rico / Schemaless do Evento
 # =========================================================================
 
 
 @pytest.mark.asyncio
-async def test_dynamodb_log_criar_evento():
+async def test_conteudo_rico_evento_padrao_vazio_e_crud_por_dono():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        org_id, token = await criar_usuario_e_token(client, "orglog1@teste.com")
-        evento = await criar_evento_helper(client, token, nome="Evento Auditoria")
+        _, token_dono = await criar_usuario_e_token(client, "orgcont@teste.com")
+        _, token_outro = await criar_usuario_e_token(client, "outrocont@teste.com")
+        evento = await criar_evento_helper(client, token_dono, nome="Festival Cloud")
         ev_id = evento["id"]
 
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        res = table.query(
-            KeyConditionExpression=boto3_key("entidade").eq(f"evento#{ev_id}")
-        )
-        items = res.get("Items", [])
-        assert len(items) >= 1
-        create_item = next((it for it in items if it["acao"] == "CREATE_EVENT"), None)
-        assert create_item is not None
-        assert create_item["usuario_id"] == org_id
-        assert create_item["dados"]["nome"] == "Evento Auditoria"
-        assert "timestamp" in create_item
+        # GET inicial retorna estrutura vazia padrão
+        r_empty = await client.get(f"/eventos/{ev_id}/conteudo")
+        assert r_empty.status_code == status.HTTP_200_OK
+        assert r_empty.json()["tags"] == []
+        assert r_empty.json()["programacao"] == []
+        assert r_empty.json()["faq"] == []
+        assert r_empty.json()["regras"] == []
+        assert r_empty.json()["campos_extras"] == {}
 
-
-@pytest.mark.asyncio
-async def test_dynamodb_log_put_evento_com_antes_e_depois():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token = await criar_usuario_e_token(client, "orglogput@teste.com")
-        evento = await criar_evento_helper(client, token, nome="Nome Inicial")
-        ev_id = evento["id"]
-
-        await client.put(
-            f"/eventos/{ev_id}",
-            json={"nome": "Nome Modificado"},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        res = table.query(
-            KeyConditionExpression=boto3_key("entidade").eq(f"evento#{ev_id}")
-        )
-        items = res.get("Items", [])
-        put_item = next((it for it in items if it["acao"] == "UPDATE_EVENT"), None)
-        assert put_item is not None
-        assert put_item["dados"]["antes"]["nome"] == "Nome Inicial"
-        assert put_item["dados"]["depois"]["nome"] == "Nome Modificado"
-
-
-@pytest.mark.asyncio
-async def test_get_eventos_id_logs_ordenado_e_paginado():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token = await criar_usuario_e_token(client, "orglogs@teste.com")
-        evento = await criar_evento_helper(client, token)
-        ev_id = evento["id"]
-
-        # Realiza 3 alterações para gerar mais entradas no log
-        for i in range(3):
-            await client.put(
-                f"/eventos/{ev_id}",
-                json={"nome": f"Nome Edicao {i}"},
-                headers={"Authorization": f"Bearer {token}"},
-            )
-
-        # Consulta página 1 com limit=2
-        res1 = await client.get(
-            f"/eventos/{ev_id}/logs?limit=2",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert res1.status_code == 200
-        p1 = res1.json()
-        assert len(p1["items"]) == 2
-        assert p1["cursor"] is not None
-        # Mais recentes primeiro: primeira entrada deve ser a última edição
-        assert p1["items"][0]["acao"] == "UPDATE_EVENT"
-
-        # Consulta página 2 usando o cursor
-        res2 = await client.get(
-            f"/eventos/{ev_id}/logs?limit=2&cursor={p1['cursor']}",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert res2.status_code == 200
-        p2 = res2.json()
-        assert len(p2["items"]) >= 1
-
-
-@pytest.mark.asyncio
-async def test_gravacao_dynamodb_falhando_nao_derruba_requisicao():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        _, token = await criar_usuario_e_token(client, "orgdynamofail@teste.com")
-
-        with patch("src.core.action_log.get_dynamodb_resource") as mock_get_ddb:
-            mock_ddb = mock_get_ddb.return_value
-            mock_table = mock_ddb.Table.return_value
-            mock_table.put_item.side_effect = Exception("DynamoDB Timeout")
-
-            data_futura = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
-            res = await client.post(
-                "/eventos",
-                json={
-                    "nome": "Evento Resiliente",
-                    "local": "Auditório",
-                    "data": data_futura,
-                    "total_ingressos": 10,
-                },
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            # Requisição deve responder 201 Created normalmente
-            assert res.status_code == status.HTTP_201_CREATED
-            assert res.json()["nome"] == "Evento Resiliente"
-
-
-@pytest.mark.asyncio
-async def test_nenhum_log_no_dynamodb_contem_senha_ou_hash():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        await client.post(
-            "/auth/register",
-            json={
-                "nome": "Usuario Segredo",
-                "email": "segredo@teste.com",
-                "senha": "super_secret_password_123",
-                "papel": "user",
+        payload = {
+            "tags": ["Cloud", "DevOps", "Ao Vivo"],
+            "programacao": [
+                {"horario": "18:00", "titulo": "Credenciamento", "descricao": "Hall principal"},
+                {"horario": "19:30", "titulo": "Keynote de Abertura"},
+            ],
+            "faq": [
+                {"pergunta": "Há estacionamento?", "resposta": "Sim, gratuito no local."}
+            ],
+            "regras": ["Classificação 16 anos", "Acessibilidade para cadeirantes"],
+            "campos_extras": {
+                "Dress code": "Casual",
+                "Transmissão": "Presencial",
             },
+        }
+
+        # Outro organizador não pode editar -> 403
+        r_forbidden = await client.put(
+            f"/eventos/{ev_id}/conteudo",
+            json=payload,
+            headers={"Authorization": f"Bearer {token_outro}"},
         )
+        assert r_forbidden.status_code == status.HTTP_403_FORBIDDEN
 
-        dynamodb = get_dynamodb_resource()
-        table = dynamodb.Table(settings.DYNAMODB_TABLE)
-        scan = table.scan()
-        items = scan.get("Items", [])
-        assert len(items) > 0
+        # Dono salva o documento flexível no DynamoDB
+        r_put = await client.put(
+            f"/eventos/{ev_id}/conteudo",
+            json=payload,
+            headers={"Authorization": f"Bearer {token_dono}"},
+        )
+        assert r_put.status_code == status.HTTP_200_OK
+        saved = r_put.json()
+        assert saved["evento_id"] == ev_id
+        assert saved["tags"] == ["Cloud", "DevOps", "Ao Vivo"]
+        assert len(saved["programacao"]) == 2
+        assert saved["faq"][0]["pergunta"] == "Há estacionamento?"
+        assert saved["campos_extras"]["Dress code"] == "Casual"
+        assert saved["atualizado_em"] is not None
 
-        for item in items:
-            raw_text = json.dumps(item, default=str).lower()
-            assert "super_secret_password_123" not in raw_text
-            assert "senha_hash" not in raw_text
+        # GET público retorna exatamente o documento salvo
+        r_get = await client.get(f"/eventos/{ev_id}/conteudo")
+        assert r_get.status_code == status.HTTP_200_OK
+        assert r_get.json() == saved
 
 
 # =========================================================================
-# Health Ready & Cache Stats
+# Health Ready
 # =========================================================================
 
 
 @pytest.mark.asyncio
-async def test_health_ready_e_cache_stats():
+async def test_health_ready():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -607,15 +447,3 @@ async def test_health_ready_e_cache_stats():
         assert dados["postgres"] == "ok"
         assert dados["valkey"] == "ok"
         assert dados["dynamodb"] == "ok"
-
-        res_stats = await client.get("/cache/stats")
-        assert res_stats.status_code == 200
-        stats = res_stats.json()
-        assert "hits" in stats
-        assert "misses" in stats
-        assert "hit_rate_percent" in stats
-
-
-def boto3_key(name: str):
-    from boto3.dynamodb.conditions import Key
-    return Key(name)

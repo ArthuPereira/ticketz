@@ -14,12 +14,16 @@ import { TicketDetailsPage } from './tickets/TicketDetailsPage'
 
 const detailMocks = vi.hoisted(() => ({
   getEvent: vi.fn(),
+  getEventContent: vi.fn(),
   getTicket: vi.fn(),
   purchaseTicket: vi.fn(),
   useAuth: vi.fn(),
 }))
 
-vi.mock('../api/eventos.api', () => ({ getEvent: detailMocks.getEvent }))
+vi.mock('../api/eventos.api', () => ({
+  getEvent: detailMocks.getEvent,
+  getEventContent: detailMocks.getEventContent,
+}))
 vi.mock('../api/ingressos.api', () => ({
   getTicket: detailMocks.getTicket,
   purchaseTicket: detailMocks.purchaseTicket,
@@ -57,7 +61,7 @@ const ticket: Ticket = {
 }
 
 function eventResponse(value: Event = event): ApiResponse<Event> {
-  return { cacheStatus: 'MISS', data: value, status: 200 }
+  return { data: value, status: 200 }
 }
 
 function LoginDestination() {
@@ -87,13 +91,22 @@ function renderDetails(path = '/eventos/42') {
 
 describe('EventDetailsPage', () => {
   beforeEach(() => {
-    vi.stubEnv('VITE_SHOW_CACHE_DEBUG', 'false')
     detailMocks.getEvent.mockReset()
+    detailMocks.getEventContent.mockReset()
     detailMocks.getTicket.mockReset()
     detailMocks.purchaseTicket.mockReset()
     detailMocks.useAuth.mockReset()
     detailMocks.useAuth.mockReturnValue({ isAuthenticated: false })
     detailMocks.getTicket.mockResolvedValue(ticket)
+    detailMocks.getEventContent.mockResolvedValue({
+      atualizado_em: null,
+      campos_extras: {},
+      evento_id: 42,
+      faq: [],
+      programacao: [],
+      regras: [],
+      tags: [],
+    })
   })
 
   afterEach(() => {

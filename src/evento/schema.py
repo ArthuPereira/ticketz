@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 
@@ -56,8 +56,8 @@ class EventoResponse(EventoBase):
     id: int
     organizador_id: int
     ingressos_disponiveis: int
-    banner_url: Optional[str] = None  # Retorna null até a Etapa 5
-    meu_ingresso: Optional[MeuIngressoResumo] = None  # null ou {id, status} se autenticado
+    banner_url: Optional[str] = None
+    meu_ingresso: Optional[MeuIngressoResumo] = None
     ativo: bool
     criado_em: datetime
     atualizado_em: datetime
@@ -73,15 +73,49 @@ class EventoPagina(BaseModel):
     offset: int
 
 
-class ActionLogItem(BaseModel):
-    entidade: str
-    sk: str
-    acao: str
-    usuario_id: Optional[int] = None
-    dados: Optional[dict[str, Any]] = None
-    timestamp: str
+class EventoTrendingItem(EventoResponse):
+    popularidade: float = Field(0.0, ge=0.0, description="Pontuação de popularidade no ranking em alta")
 
 
-class ActionLogPagina(BaseModel):
-    items: list[ActionLogItem]
-    cursor: Optional[str] = None
+class EventoTrendingResponse(BaseModel):
+    items: list[EventoTrendingItem]
+
+
+class ProgramacaoItem(BaseModel):
+    horario: str = Field(..., min_length=1, max_length=40, description="Horário ou bloco (ex: 19:00)")
+    titulo: str = Field(..., min_length=1, max_length=150, description="Título da atração ou atividade")
+    descricao: Optional[str] = Field(None, max_length=500, description="Detalhes opcionais")
+
+
+class FaqItem(BaseModel):
+    pergunta: str = Field(..., min_length=1, max_length=250)
+    resposta: str = Field(..., min_length=1, max_length=1000)
+
+
+class EventoConteudoUpsert(BaseModel):
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    programacao: list[ProgramacaoItem] = Field(default_factory=list, max_length=50)
+    faq: list[FaqItem] = Field(default_factory=list, max_length=30)
+    regras: list[str] = Field(default_factory=list, max_length=30)
+    campos_extras: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("tags", "regras")
+    @classmethod
+    def limpar_lista_strings(cls, v: list[str]) -> list[str]:
+        return [item.strip() for item in v if item and item.strip()]
+
+    @field_validator("campos_extras")
+    @classmethod
+    def limpar_campos_extras(cls, v: dict[str, str]) -> dict[str, str]:
+        limpo: dict[str, str] = {}
+        for chave, valor in v.items():
+            c = chave.strip()
+            val = valor.strip()
+            if c and val:
+                limpo[c] = val
+        return limpo
+
+
+class EventoConteudoResponse(EventoConteudoUpsert):
+    evento_id: int
+    atualizado_em: Optional[str] = None

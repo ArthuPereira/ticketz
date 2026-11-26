@@ -9,6 +9,7 @@ from src.auth.dependencies import get_current_user
 from src.auth.schema import RegisterIn, TokenOut, UsuarioOut
 from src.core.database import get_db
 from src.core.models import PapelUsuario, Usuario
+from src.core.rate_limit import rate_limit_by_ip
 from src.core.security import (
     create_access_token,
     dummy_verify_password,
@@ -16,11 +17,19 @@ from src.core.security import (
     verify_password,
 )
 from src.core.settings import settings
-from src.core.stubs import registrar_action_log
 
 router = APIRouter(
     prefix="/auth",
     tags=["Autenticação"],
+)
+
+register_rate_limit = rate_limit_by_ip(
+    scope="auth_register",
+    limit_getter=lambda: settings.RATE_LIMIT_AUTH_PER_MINUTE,
+)
+login_rate_limit = rate_limit_by_ip(
+    scope="auth_login",
+    limit_getter=lambda: settings.RATE_LIMIT_AUTH_PER_MINUTE,
 )
 
 
@@ -74,6 +83,7 @@ class OAuth2PasswordRequestFormOrJSON:
     response_model=UsuarioOut,
     status_code=status.HTTP_201_CREATED,
     summary="Cadastrar novo usuário",
+    dependencies=[Depends(register_rate_limit)],
 )
 async def register(
     register_in: RegisterIn,
@@ -127,15 +137,6 @@ async def register(
             detail="E-mail já cadastrado",
         )
 
-    # Log de auditoria no DynamoDB
-    await registrar_action_log(
-        action="CREATE_USER",
-        resource="usuario",
-        resource_id=novo_usuario.id,
-        data={"email": novo_usuario.email, "papel": novo_usuario.papel},
-        usuario_id=novo_usuario.id,
-    )
-
     return novo_usuario
 
 
@@ -144,6 +145,7 @@ async def register(
     response_model=TokenOut,
     status_code=status.HTTP_200_OK,
     summary="Realizar login e obter JWT",
+    dependencies=[Depends(login_rate_limit)],
 )
 async def login(
     form_data: Annotated[OAuth2PasswordRequestFormOrJSON, Depends()],
@@ -175,9 +177,6 @@ async def login(
 
     # Emite o token JWT contendo apenas sub, iat e exp
     access_token = create_access_token(user_id=user.id)
-
-    # [Etapa 5 - Action Log]: Ponto de integração para registrar log de LOGIN
-    # LOGIN / usuario / {user.id}
 
     return TokenOut(access_token=access_token, token_type="bearer")
 

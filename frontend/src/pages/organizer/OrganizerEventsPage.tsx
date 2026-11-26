@@ -3,9 +3,9 @@ import {
   CalendarCog,
   CalendarDays,
   CirclePlus,
+  FileText,
   MapPin,
   Pencil,
-  ScrollText,
   Ticket,
   Trash2,
 } from 'lucide-react'
@@ -174,8 +174,8 @@ export function OrganizerEventsPage() {
                     <Link to={`/organizador/eventos/${event.id}/editar`}>
                       <Pencil aria-hidden="true" size={17} /> Editar
                     </Link>
-                    <Link to={`/organizador/eventos/${event.id}/logs`}>
-                      <ScrollText aria-hidden="true" size={17} /> Logs
+                    <Link to={`/organizador/eventos/${event.id}/conteudo`}>
+                      <FileText aria-hidden="true" size={17} /> Conteúdo
                     </Link>
                     <Button
                       onClick={() => {

@@ -1,22 +1,30 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
+  CalendarDays,
   CalendarX,
   Compass,
+  Flame,
+  MapPin,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useState } from 'react'
 
-import { EVENTS_PAGE_SIZE, listEvents } from '../api/eventos.api'
+import {
+  EVENTS_PAGE_SIZE,
+  TRENDING_EVENTS_LIMIT,
+  listEvents,
+  listTrendingEvents,
+} from '../api/eventos.api'
 import { eventKeys } from '../app/queryKeys'
 import { EmptyState } from '../components/common/EmptyState'
 import { ErrorState } from '../components/common/ErrorState'
 import { Pagination } from '../components/common/Pagination'
-import { CacheDebug } from '../components/events/CacheDebug'
 import { EventGrid } from '../components/events/EventGrid'
 import { EventGridSkeleton } from '../components/events/EventGridSkeleton'
+import { formatEventDate } from '../utils/date'
 import { getUserErrorMessage } from '../utils/errors'
 import styles from './HomePage.module.css'
 
@@ -47,11 +55,15 @@ export function HomePage() {
     placeholderData: keepPreviousData,
     queryKey: eventKeys.publicList(EVENTS_PAGE_SIZE, offset),
   })
+  const trendingQuery = useQuery({
+    queryFn: ({ signal }) => listTrendingEvents(TRENDING_EVENTS_LIMIT, signal),
+    queryKey: eventKeys.trending(TRENDING_EVENTS_LIMIT),
+  })
   const eventPage = eventQuery.data?.data
+  const trendingEvents = trendingQuery.data?.items ?? []
   const totalPages = eventPage
     ? Math.ceil(eventPage.total / EVENTS_PAGE_SIZE)
     : 0
-  const showCacheDebug = import.meta.env.VITE_SHOW_CACHE_DEBUG === 'true'
 
   return (
     <>
@@ -103,6 +115,47 @@ export function HomePage() {
         </div>
       </section>
 
+      {trendingEvents.length > 0 && (
+        <section
+          aria-labelledby="trending-title"
+          className={styles.trendingSection}
+        >
+          <div className={styles.sectionHeading}>
+            <p className={styles.eyebrow}>Mais procurados agora</p>
+            <h2 id="trending-title">Em alta</h2>
+          </div>
+          <ol className={styles.trendingGrid}>
+            {trendingEvents.map((event, index) => (
+              <li className={styles.trendingCard} key={event.id}>
+                <div className={styles.trendingHeader}>
+                  <span className={styles.trendingRank}>#{index + 1}</span>
+                  <span className={styles.trendingScore}>
+                    <Flame aria-hidden="true" size={15} />
+                    {Math.round(event.popularidade)} pts
+                  </span>
+                </div>
+                <h3>{event.nome}</h3>
+                <p className={styles.trendingMeta}>
+                  <CalendarDays aria-hidden="true" size={15} />
+                  {formatEventDate(event.data)}
+                </p>
+                <p className={styles.trendingMeta}>
+                  <MapPin aria-hidden="true" size={15} />
+                  {event.local}
+                </p>
+                <Link
+                  className={styles.trendingLink}
+                  to={`/eventos/${event.id}`}
+                >
+                  Ver evento
+                  <ArrowRight aria-hidden="true" size={16} />
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section
         aria-labelledby="events-title"
         className={styles.eventsSection}
@@ -119,10 +172,6 @@ export function HomePage() {
             </p>
           )}
         </div>
-
-        {showCacheDebug && !eventQuery.isError && eventQuery.data && (
-          <CacheDebug status={eventQuery.data.cacheStatus} />
-        )}
 
         {eventQuery.isPending && <EventGridSkeleton />}
 

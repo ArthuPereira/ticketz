@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { EventPage } from '../types/events'
-import { getCacheStats } from './cache.api'
+import type { EventContent, EventPage } from '../types/events'
 import {
   createEvent,
   deactivateEvent,
-  EVENT_AUDIT_PAGE_SIZE,
   EVENTS_PAGE_SIZE,
   getEvent,
+  getEventContent,
   listEvents,
-  listEventAuditLogs,
   listOrganizerEvents,
+  listTrendingEvents,
+  saveEventContent,
+  TRENDING_EVENTS_LIMIT,
   updateEvent,
   uploadEventBanner,
 } from './eventos.api'
@@ -39,10 +40,7 @@ describe('API da vitrine de eventos', () => {
   it('envia limit e offset sem alterar a paginação', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify(emptyPage), {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Cache': 'MISS',
-        },
+        headers: { 'Content-Type': 'application/json' },
         status: 200,
       }),
     )
@@ -53,7 +51,6 @@ describe('API da vitrine de eventos', () => {
       'https://api.ticketz.test/eventos?limit=12&offset=12',
     )
     expect(result.data).toEqual(emptyPage)
-    expect(result.cacheStatus).toBe('MISS')
   })
 
   it('encaminha cancelamento da consulta ao cliente central', async () => {
@@ -73,28 +70,25 @@ describe('API da vitrine de eventos', () => {
     expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal)
   })
 
-  it('obtém as métricas públicas do cache Valkey', async () => {
-    const stats = { hit_rate_percent: 75, hits: 3, misses: 1, total: 4 }
+  it('consulta os eventos em alta no ranking do Valkey', async () => {
+    const trending = { items: [{ id: 42, nome: 'Festival', popularidade: 12 }] }
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify(stats), {
+      new Response(JSON.stringify(trending), {
         headers: { 'Content-Type': 'application/json' },
         status: 200,
       }),
     )
 
-    await expect(getCacheStats()).resolves.toEqual(stats)
+    await expect(listTrendingEvents(TRENDING_EVENTS_LIMIT)).resolves.toEqual(trending)
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://api.ticketz.test/cache/stats',
+      'https://api.ticketz.test/eventos/em-alta?limit=5',
     )
   })
 
-  it('obtém o detalhe e preserva o diagnóstico de cache', async () => {
+  it('obtém o detalhe do evento', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ id: 42, meu_ingresso: null }), {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Cache': 'HIT',
-        },
+        headers: { 'Content-Type': 'application/json' },
         status: 200,
       }),
     )
@@ -104,7 +98,6 @@ describe('API da vitrine de eventos', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       'https://api.ticketz.test/eventos/42',
     )
-    expect(result.cacheStatus).toBe('HIT')
     expect(result.data).toMatchObject({ id: 42, meu_ingresso: null })
   })
 
@@ -194,37 +187,46 @@ describe('API da vitrine de eventos', () => {
     expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE')
   })
 
-  it('consulta a primeira página de logs sem fabricar cursor', async () => {
-    const page = { cursor: 'next-page', items: [] }
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify(page), {
-        headers: { 'Content-Type': 'application/json' },
-        status: 200,
-      }),
-    )
+  it('obtém e salva o conteúdo rico do evento no DynamoDB', async () => {
+    const content: EventContent = {
+      atualizado_em: '2026-11-26T00:00:00Z',
+      campos_extras: { Estacionamento: 'Gratuito' },
+      evento_id: 42,
+      faq: [{ pergunta: 'Tem meia?', resposta: 'Sim.' }],
+      programacao: [{ descricao: 'Abertura', horario: '19:00', titulo: 'Show' }],
+      regras: ['Classificação 16 anos'],
+      tags: ['Música', 'Ao Vivo'],
+    }
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(content), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(content), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        }),
+      )
 
-    await expect(
-      listEventAuditLogs(42, { limit: EVENT_AUDIT_PAGE_SIZE }),
-    ).resolves.toEqual(page)
+    await expect(getEventContent(42)).resolves.toEqual(content)
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://api.ticketz.test/eventos/42/logs?limit=20',
+      'https://api.ticketz.test/eventos/42/conteudo',
     )
-  })
 
-  it('codifica e envia o cursor devolvido pelo backend na página seguinte', async () => {
-    const page = { cursor: null, items: [] }
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify(page), {
-        headers: { 'Content-Type': 'application/json' },
-        status: 200,
-      }),
+    const payload = {
+      campos_extras: content.campos_extras,
+      faq: content.faq,
+      programacao: content.programacao,
+      regras: content.regras,
+      tags: content.tags,
+    }
+    await expect(saveEventContent(42, payload)).resolves.toEqual(content)
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      'https://api.ticketz.test/eventos/42/conteudo',
     )
-    const cursor = 'eyJlbnRpZGFkZSI6ICJldmVudG8jNDIifQ=='
-
-    await listEventAuditLogs(42, { cursor, limit: 20 })
-
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      `https://api.ticketz.test/eventos/42/logs?limit=20&cursor=${encodeURIComponent(cursor)}`,
-    )
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('PUT')
   })
 })

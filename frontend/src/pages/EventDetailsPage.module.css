@@ -91,7 +91,35 @@
   margin-top: var(--space-6);
 }
 
+.mainColumn {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.tagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+}
+
+.tagChip {
+  align-items: center;
+  background: var(--color-brand-100);
+  border-radius: 999px;
+  color: var(--color-brand-700);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+}
+
 .descriptionCard,
+.richCard,
 .purchaseCard {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -100,8 +128,98 @@
 }
 
 .descriptionCard h2,
+.richCard h2,
 .purchaseCard h2 {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
   margin: 0 0 var(--space-4);
+}
+
+.scheduleList {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scheduleItem {
+  align-items: start;
+  background: var(--color-brand-50);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: var(--space-3) var(--space-4);
+}
+
+.scheduleTime {
+  background: var(--color-brand-700);
+  border-radius: var(--radius-sm);
+  color: var(--color-white);
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  padding: var(--space-1) var(--space-2);
+}
+
+.scheduleItem p {
+  color: var(--color-text-muted);
+  margin: var(--space-1) 0 0;
+}
+
+.faqList {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.faqItem {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+}
+
+.faqItem summary {
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.faqItem p {
+  color: var(--color-text-muted);
+  margin: var(--space-2) 0 0;
+}
+
+.rulesList {
+  color: var(--color-text-muted);
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.extrasList {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  margin: 0;
+}
+
+.extrasList div {
+  background: var(--color-brand-50);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.extrasList dt {
+  color: var(--color-brand-700);
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.extrasList dd {
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
 }
 
 .descriptionCard p {

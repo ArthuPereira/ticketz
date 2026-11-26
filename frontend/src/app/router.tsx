@@ -4,7 +4,7 @@ import { OrganizerRoute } from '../auth/OrganizerRoute'
 import { ProtectedRoute } from '../auth/ProtectedRoute'
 import { AppShell } from '../components/layout/AppShell'
 import {
-  EventAuditPage,
+  EventContentPage,
   EventCreatePage,
   EventDetailsPage,
   EventEditPage,
@@ -40,8 +40,8 @@ export const router = createBrowserRouter([
                 element: <EventEditPage />,
               },
               {
-                path: 'organizador/eventos/:id/logs',
-                element: <EventAuditPage />,
+                path: 'organizador/eventos/:id/conteudo',
+                element: <EventContentPage />,
               },
             ],
           },

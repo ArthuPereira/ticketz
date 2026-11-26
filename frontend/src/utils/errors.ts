@@ -90,6 +90,13 @@ export function getUserErrorMessage(
     return DEFAULT_ERROR_MESSAGE
   }
 
+  if (error.status === 429) {
+    if (error.retryAfter) {
+      return `Muitas requisições em pouco tempo. Aguarde ${error.retryAfter}s e tente novamente.`
+    }
+    return 'Muitas requisições em pouco tempo. Aguarde alguns segundos e tente novamente.'
+  }
+
   const errorCode = getApiErrorCode(error)
   if (errorCode && errorCodeMessages[errorCode]) {
     return errorCodeMessages[errorCode]

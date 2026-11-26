@@ -24,6 +24,38 @@ export interface EventPage {
   offset: number
 }
 
+export interface TrendingEvent extends Event {
+  popularidade: number
+}
+
+export interface TrendingEventsResponse {
+  items: TrendingEvent[]
+}
+
+export interface EventScheduleItem {
+  horario: string
+  titulo: string
+  descricao?: string | null
+}
+
+export interface EventFaqItem {
+  pergunta: string
+  resposta: string
+}
+
+export interface EventContentPayload {
+  tags: string[]
+  programacao: EventScheduleItem[]
+  faq: EventFaqItem[]
+  regras: string[]
+  campos_extras: Record<string, string>
+}
+
+export interface EventContent extends EventContentPayload {
+  evento_id: number
+  atualizado_em: string | null
+}
+
 export interface EventListParams {
   limit: number
   offset: number

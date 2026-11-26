@@ -46,9 +46,13 @@ class Settings(BaseSettings):
     DB_PORT: int = 5432
     DB_NAME: str = "appdb"
 
-    # Conexão Cache (Valkey)
+    # Conexão Cache, Ranking e Rate Limiting (Valkey)
     CACHE_HOST: str = "localhost"
     CACHE_PORT: int = 6379
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_AUTH_PER_MINUTE: int = 10
+    RATE_LIMIT_PURCHASE_PER_MINUTE: int = 15
+    RATE_LIMIT_BANNER_PER_MINUTE: int = 10
 
     # Mensageria Assíncrona (RabbitMQ)
     RABBITMQ_URL: str = "amqp://guest:guest@localhost:5672/"
@@ -92,9 +96,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("STORAGE_BUCKET_TICKETS", "S3_BUCKET_TICKETS"),
     )
 
-    # Banco de Documentos / Auditoria (DynamoDB - único serviço AWS em uso)
+    # Banco de Documentos / Conteúdo Rico de Eventos (DynamoDB - único serviço AWS em uso)
     DYNAMODB_ENDPOINT_URL: Optional[str] = "http://localhost:8001"
-    DYNAMODB_TABLE: str = "ticketz-action-logs"
+    DYNAMODB_TABLE: str = "ticketz-event-content"
     AWS_REGION: str = "us-east-1"
     AWS_DEFAULT_REGION: str = "us-east-1"
     AWS_ACCESS_KEY_ID: Optional[str] = "local"

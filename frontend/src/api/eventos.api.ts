@@ -1,20 +1,19 @@
 import type { ApiResponse } from '../types/api'
 import type {
-  ActionLogListParams,
-  ActionLogPage,
-} from '../types/audit'
-import type {
   Event,
+  EventContent,
+  EventContentPayload,
   EventCreatePayload,
   EventListParams,
   EventPage,
   EventUpdatePayload,
+  TrendingEventsResponse,
 } from '../types/events'
 import { apiRequest } from './client'
 
 export const EVENTS_PAGE_SIZE = 12
 export const ORGANIZER_EVENTS_PAGE_SIZE = 20
-export const EVENT_AUDIT_PAGE_SIZE = 20
+export const TRENDING_EVENTS_LIMIT = 5
 
 export function listEvents(
   { limit, offset }: EventListParams,
@@ -26,6 +25,19 @@ export function listEvents(
   })
 
   return apiRequest<EventPage>(`/eventos?${searchParams.toString()}`, { signal })
+}
+
+export async function listTrendingEvents(
+  limit: number = TRENDING_EVENTS_LIMIT,
+  signal?: AbortSignal,
+): Promise<TrendingEventsResponse> {
+  const searchParams = new URLSearchParams({ limit: String(limit) })
+  const response = await apiRequest<TrendingEventsResponse>(
+    `/eventos/em-alta?${searchParams.toString()}`,
+    { signal },
+  )
+
+  return response.data
 }
 
 export function getEvent(
@@ -90,18 +102,24 @@ export async function deactivateEvent(eventId: number): Promise<void> {
   await apiRequest(`/eventos/${eventId}`, { method: 'DELETE' })
 }
 
-export async function listEventAuditLogs(
+export async function getEventContent(
   eventId: number,
-  { cursor, limit }: ActionLogListParams,
   signal?: AbortSignal,
-): Promise<ActionLogPage> {
-  const searchParams = new URLSearchParams({ limit: String(limit) })
-  if (cursor) {
-    searchParams.set('cursor', cursor)
-  }
-  const response = await apiRequest<ActionLogPage>(
-    `/eventos/${eventId}/logs?${searchParams.toString()}`,
-    { signal },
+): Promise<EventContent> {
+  const response = await apiRequest<EventContent>(`/eventos/${eventId}/conteudo`, {
+    signal,
+  })
+
+  return response.data
+}
+
+export async function saveEventContent(
+  eventId: number,
+  payload: EventContentPayload,
+): Promise<EventContent> {
+  const response = await apiRequest<EventContent, EventContentPayload>(
+    `/eventos/${eventId}/conteudo`,
+    { body: payload, method: 'PUT' },
   )
 
   return response.data

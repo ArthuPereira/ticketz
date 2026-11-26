@@ -9,6 +9,8 @@ from src.auth.dependencies import get_current_user
 from src.core.database import get_db
 from src.core.models import Ingresso, StatusIngresso, Usuario
 from src.core.queue import publicar_ingresso
+from src.core.rate_limit import rate_limit_by_user
+from src.core.settings import settings
 from src.core.storage import gerar_presigned_download_url
 from src.ingresso.exceptions import ErroNegocio
 from src.ingresso.schema import (
@@ -20,12 +22,18 @@ from src.ingresso.service import comprar_ingresso
 
 router = APIRouter(tags=["Ingressos"])
 
+purchase_rate_limit = rate_limit_by_user(
+    scope="purchase",
+    limit_getter=lambda: settings.RATE_LIMIT_PURCHASE_PER_MINUTE,
+)
+
 
 @router.post(
     "/eventos/{id}/ingressos",
     response_model=IngressoResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Comprar/reservar ingresso para um evento",
+    dependencies=[Depends(purchase_rate_limit)],
 )
 async def post_comprar_ingresso(
     id: int,

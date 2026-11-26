@@ -2,8 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   CalendarDays,
+  Clock,
+  HelpCircle,
+  Info,
   MapPin,
   SearchX,
+  ShieldAlert,
+  Tag,
   Ticket,
   TicketCheck,
   TicketX,
@@ -12,7 +17,7 @@ import {
 import { useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
-import { getEvent } from '../api/eventos.api'
+import { getEvent, getEventContent } from '../api/eventos.api'
 import { purchaseTicket } from '../api/ingressos.api'
 import { eventKeys, ticketKeys } from '../app/queryKeys'
 import { Alert } from '../components/common/Alert'
@@ -21,7 +26,6 @@ import { ConfirmDialog } from '../components/common/ConfirmDialog'
 import { ErrorState } from '../components/common/ErrorState'
 import { LoadingSpinner } from '../components/common/LoadingSpinner'
 import { PagePlaceholder } from '../components/common/PagePlaceholder'
-import { CacheDebug } from '../components/events/CacheDebug'
 import {
   EVENT_BANNER_PLACEHOLDER,
   EventBanner,
@@ -48,8 +52,13 @@ export function EventDetailsPage() {
     queryFn: ({ signal }) => getEvent(eventId, signal),
     queryKey: eventKeys.detail(eventId),
   })
+  const contentQuery = useQuery({
+    enabled: hasValidId && Boolean(eventQuery.data?.data),
+    queryFn: ({ signal }) => getEventContent(eventId, signal),
+    queryKey: eventKeys.content(eventId),
+  })
   const event = eventQuery.data?.data
-  const showCacheDebug = import.meta.env.VITE_SHOW_CACHE_DEBUG === 'true'
+  const content = contentQuery.data
 
   const purchaseMutation = useMutation({
     mutationFn: () => purchaseTicket(eventId),
@@ -101,6 +110,7 @@ export function EventDetailsPage() {
   }
 
   const soldOut = event.ingressos_disponiveis === 0
+  const extraEntries = Object.entries(content?.campos_extras ?? {})
 
   return (
     <article className={styles.page}>
@@ -108,8 +118,6 @@ export function EventDetailsPage() {
         <ArrowLeft aria-hidden="true" size={18} />
         Voltar para eventos
       </Link>
-
-      {showCacheDebug && <CacheDebug status={eventQuery.data.cacheStatus} />}
 
       <div className={styles.hero}>
         <div className={styles.bannerWrapper}>
@@ -124,6 +132,16 @@ export function EventDetailsPage() {
         <div className={styles.summary}>
           <p className={styles.eyebrow}>Detalhes do evento</p>
           <h1>{event.nome}</h1>
+          {content && content.tags.length > 0 && (
+            <ul aria-label="Tags do evento" className={styles.tagList}>
+              {content.tags.map((tag) => (
+                <li className={styles.tagChip} key={tag}>
+                  <Tag aria-hidden="true" size={13} />
+                  {tag}
+                </li>
+              ))}
+            </ul>
+          )}
           <dl className={styles.primaryDetails}>
             <div>
               <dt>
@@ -142,13 +160,82 @@ export function EventDetailsPage() {
       </div>
 
       <div className={styles.contentGrid}>
-        <section
-          aria-labelledby="event-description"
-          className={styles.descriptionCard}
-        >
-          <h2 id="event-description">Sobre o evento</h2>
-          <p>{event.descricao || 'O organizador não adicionou uma descrição.'}</p>
-        </section>
+        <div className={styles.mainColumn}>
+          <section
+            aria-labelledby="event-description"
+            className={styles.descriptionCard}
+          >
+            <h2 id="event-description">Sobre o evento</h2>
+            <p>{event.descricao || 'O organizador não adicionou uma descrição.'}</p>
+          </section>
+
+          {content && content.programacao.length > 0 && (
+            <section
+              aria-labelledby="event-schedule"
+              className={styles.richCard}
+            >
+              <h2 id="event-schedule">
+                <Clock aria-hidden="true" size={20} /> Programação
+              </h2>
+              <ol className={styles.scheduleList}>
+                {content.programacao.map((item, index) => (
+                  <li className={styles.scheduleItem} key={`${item.horario}-${index}`}>
+                    <span className={styles.scheduleTime}>{item.horario}</span>
+                    <div>
+                      <strong>{item.titulo}</strong>
+                      {item.descricao && <p>{item.descricao}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {content && content.faq.length > 0 && (
+            <section aria-labelledby="event-faq" className={styles.richCard}>
+              <h2 id="event-faq">
+                <HelpCircle aria-hidden="true" size={20} /> Perguntas frequentes
+              </h2>
+              <div className={styles.faqList}>
+                {content.faq.map((item, index) => (
+                  <details className={styles.faqItem} key={`${item.pergunta}-${index}`}>
+                    <summary>{item.pergunta}</summary>
+                    <p>{item.resposta}</p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {content && content.regras.length > 0 && (
+            <section aria-labelledby="event-rules" className={styles.richCard}>
+              <h2 id="event-rules">
+                <ShieldAlert aria-hidden="true" size={20} /> Regras e acessibilidade
+              </h2>
+              <ul className={styles.rulesList}>
+                {content.regras.map((regra, index) => (
+                  <li key={`${regra}-${index}`}>{regra}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {extraEntries.length > 0 && (
+            <section aria-labelledby="event-extras" className={styles.richCard}>
+              <h2 id="event-extras">
+                <Info aria-hidden="true" size={20} /> Informações adicionais
+              </h2>
+              <dl className={styles.extrasList}>
+                {extraEntries.map(([chave, valor]) => (
+                  <div key={chave}>
+                    <dt>{chave}</dt>
+                    <dd>{valor}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+        </div>
 
         <aside aria-labelledby="ticket-action-title" className={styles.purchaseCard}>
           <h2 id="ticket-action-title">Ingressos</h2>

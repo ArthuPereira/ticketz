@@ -34,6 +34,15 @@ describe('getUserErrorMessage', () => {
     expect(getUserErrorMessage(error)).toBe(expectedMessage)
   })
 
+  it('exibe mensagem amigável para 429 com e sem Retry-After', () => {
+    expect(getUserErrorMessage(new ApiError(429, null, 'Too Many Requests', 45))).toBe(
+      'Muitas requisições em pouco tempo. Aguarde 45s e tente novamente.',
+    )
+    expect(getUserErrorMessage(new ApiError(429, null, 'Too Many Requests'))).toBe(
+      'Muitas requisições em pouco tempo. Aguarde alguns segundos e tente novamente.',
+    )
+  })
+
   it('usa mensagem neutra para credenciais inválidas no login', () => {
     const error = new ApiError(401, 'Credenciais inválidas', 'Credenciais inválidas')
 

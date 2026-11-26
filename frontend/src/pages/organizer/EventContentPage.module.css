@@ -1,0 +1,139 @@
+.page {
+  margin: 0 auto;
+  max-width: 58rem;
+  padding-bottom: var(--space-16);
+}
+
+.backLink {
+  align-items: center;
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  font-weight: 750;
+  gap: var(--space-2);
+  margin: var(--space-6) 0;
+}
+
+.heading {
+  align-items: center;
+  display: flex;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.headingIcon {
+  align-items: center;
+  background: var(--color-brand-100);
+  border-radius: var(--radius-lg);
+  color: var(--color-brand-700);
+  display: flex;
+  flex: 0 0 auto;
+  height: 3.75rem;
+  justify-content: center;
+  width: 3.75rem;
+}
+
+.heading p {
+  color: var(--color-brand-700);
+  font-size: var(--font-size-sm);
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.heading h1 {
+  margin: var(--space-1) 0;
+}
+
+.heading div > span {
+  color: var(--color-text-muted);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.section {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-6);
+}
+
+.section legend {
+  font-size: var(--font-size-lg);
+  font-weight: 800;
+  padding: 0;
+}
+
+.sectionHeader {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.rowCard {
+  background: var(--color-brand-50);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.twoCols {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.inlineRow {
+  align-items: center;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.field span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 750;
+}
+
+.field input,
+.field textarea,
+.inlineRow input {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  font: inherit;
+  padding: var(--space-3);
+  width: 100%;
+}
+
+.submitRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 36rem) {
+  .twoCols,
+  .inlineRow {
+    grid-template-columns: 1fr;
+  }
+
+  .submitRow button {
+    width: 100%;
+  }
+}

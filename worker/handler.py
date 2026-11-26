@@ -6,7 +6,6 @@ from typing import Optional
 from sqlalchemy import select, update
 from sqlalchemy.orm import joinedload
 
-from src.core.action_log import registrar_log
 from src.core.database import AsyncSessionLocal
 from src.core.models import Ingresso, StatusIngresso
 from src.core.storage import put_ticket_pdf
@@ -117,16 +116,7 @@ async def marcar_failed(ingresso_id: Optional[int]) -> bool:
         )
         res = await session.execute(stmt)
         await session.commit()
-        alterado = res.first() is not None
-
-    if alterado:
-        await registrar_log(
-            entidade=f"ingresso#{ingresso_id}",
-            acao="TICKET_FAILED",
-            usuario_id=None,
-            dados={"motivo": "Excedido limite máximo de tentativas"},
-        )
-    return alterado
+        return res.first() is not None
 
 
 async def processar(ingresso_id: int) -> None:
@@ -136,8 +126,7 @@ async def processar(ingresso_id: int) -> None:
     3. Simula delay configurável (WORKER_DELAY_SECONDS) se definido.
     4. Gera PDF com QR Code em memória.
     5. Faz upload para o object storage (Garage) em chave determinística.
-    6. Atualiza status no banco para READY de forma idempotente.
-    7. Registra log TICKET_READY no DynamoDB."""
+    6. Atualiza status no banco para READY de forma idempotente."""
     # 1. Carrega ingresso + evento + usuário
     ingresso = await carregar_dados_ingresso(ingresso_id)
     if ingresso is None:
@@ -171,12 +160,5 @@ async def processar(ingresso_id: int) -> None:
     # 6. Atualiza no PostgreSQL para READY (idempotência no banco)
     atualizou = await marcar_ready(ingresso.id, key)
 
-    # 7. Registra auditoria no DynamoDB (apenas se foi este worker que atualizou)
     if atualizou:
-        await registrar_log(
-            entidade=f"ingresso#{ingresso.id}",
-            acao="TICKET_READY",
-            usuario_id=None,
-            dados={"pdf_key": key},
-        )
         logger.info("Ingresso #%s processado com sucesso! Chave: %s", ingresso.id, key)

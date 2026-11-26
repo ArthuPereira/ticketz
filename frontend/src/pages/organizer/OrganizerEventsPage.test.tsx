@@ -75,9 +75,9 @@ describe('OrganizerEventsPage', () => {
       'href',
       '/organizador/eventos/42/editar',
     )
-    expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Conteúdo' })).toHaveAttribute(
       'href',
-      '/organizador/eventos/42/logs',
+      '/organizador/eventos/42/conteudo',
     )
     expect(organizerMocks.listOrganizerEvents).toHaveBeenCalledWith(
       { limit: 20, offset: 0 },
