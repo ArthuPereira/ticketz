@@ -155,9 +155,14 @@ class Comprador(HttpUser):
         """Consulta vitrine pública (exercita cache Valkey e atualiza IDs de eventos)."""
         self._atualizar_catalogo()
 
+    @task(5)
+    def listar_em_alta(self):
+        """Consulta o ranking de eventos em alta (exercita Sorted Set no Valkey)."""
+        self.client.get("/eventos/em-alta?limit=5", headers=self.headers, name="/eventos/em-alta")
+
     @task(6)
     def detalhe_evento(self):
-        """Consulta detalhes de um evento aleatório (exercita cache-aside Valkey distribuído)."""
+        """Consulta detalhes de um evento aleatório (exercita cache-aside e pontuação no Valkey)."""
         event_id = None
         if self.eventos_conhecidos:
             event_id = random.choice(self.eventos_conhecidos)["id"]
@@ -166,6 +171,24 @@ class Comprador(HttpUser):
 
         if event_id:
             self.client.get(f"/eventos/{event_id}", headers=self.headers, name="/eventos/[id]")
+        else:
+            self.listar_vitrine()
+
+    @task(4)
+    def conteudo_evento(self):
+        """Consulta o conteúdo rico/schemaless de um evento (exercita leitura no DynamoDB)."""
+        event_id = None
+        if self.eventos_conhecidos:
+            event_id = random.choice(self.eventos_conhecidos)["id"]
+        elif KNOWN_EVENT_IDS:
+            event_id = random.choice(KNOWN_EVENT_IDS)
+
+        if event_id:
+            self.client.get(
+                f"/eventos/{event_id}/conteudo",
+                headers=self.headers,
+                name="/eventos/[id]/conteudo",
+            )
         else:
             self.listar_vitrine()
 
@@ -217,6 +240,9 @@ class Comprador(HttpUser):
             elif response.status_code == 409:
                 # Regra de negócio esperada sob alta concorrência (ESGOTADO ou JA_POSSUI_INGRESSO)
                 self.eventos_comprados.add(evento_id)
+                response.success()
+            elif response.status_code == 429:
+                # Rate limiting ativo no Valkey (esperado quando RATE_LIMIT_ENABLED=true)
                 response.success()
             elif response.status_code == 404:
                 # Evento desativado ou não encontrado

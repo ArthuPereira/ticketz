@@ -252,6 +252,27 @@ npm run build
 ```
 
 ### Teste de Carga (Locust)
+O arquivo `tests/load/locustfile.py` simula compradores navegando na vitrine, consultando o ranking **Em Alta** (`GET /eventos/em-alta`), detalhes (`GET /eventos/{id}`), conteúdo rico no DynamoDB (`GET /eventos/{id}/conteudo`), comprando ingressos e solicitando downloads de PDF.
+
+#### Ajuste do Rate Limiting antes do Teste de Carga
+Por padrão, a API protege cadastro/login (`10 req/min` por IP) e compras (`15 req/min` por usuário) usando o Valkey. Como todos os usuários simulados pelo Locust na máquina local compartilham o mesmo IP, ajuste o `.env` conforme o cenário desejado:
+
+- **Para testar vazão/estresse sem bloqueios (`429`)**:
+  1. Edite o `.env` e desabilite o rate limit (ou aumente os limites):
+     ```env
+     RATE_LIMIT_ENABLED=false
+     # Ou mantenha true com limites altos:
+     # RATE_LIMIT_AUTH_PER_MINUTE=1000
+     # RATE_LIMIT_PURCHASE_PER_MINUTE=1000
+     ```
+  2. Recrie apenas o container `api` para aplicar as novas variáveis:
+     ```bash
+     docker compose up -d api
+     ```
+- **Para testar a proteção contra rajadas (Rate Limiting em ação)**:
+  - Mantenha `RATE_LIMIT_ENABLED=true` no `.env` com os limites padrão.
+
+#### Executando o Locust
 Com a stack rodando em `http://localhost:8000`:
 ```bash
 # Interface Web do Locust (http://localhost:8089)
@@ -260,6 +281,8 @@ uv run locust -f tests/load/locustfile.py --host http://localhost:8000
 # Ou modo automatizado headless
 USE_AUTO_SCALING_SHAPE=1 uv run locust -f tests/load/locustfile.py --host http://localhost:8000 --headless
 ```
+
+> Ao finalizar o teste de estresse, lembre-se de voltar `RATE_LIMIT_ENABLED=true` no `.env` e rodar `docker compose up -d api`.
 
 ---
 
