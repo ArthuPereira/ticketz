@@ -63,7 +63,7 @@ def _seed_high_capacity_events(base_url: str):
             eventos_para_criar = [
                 ("Mega Festival Cloud 2026", "Grande festival distribuído", 15000),
                 ("Arena Rock in Cloud 2026", "Shows simultâneos em alta disponibilidade", 15000),
-                ("Summit AWS & DevOps UFC", "Conferência de escalabilidade horizontal", 15000),
+                ("Summit Cloud & DevOps UFC", "Conferência de escalabilidade horizontal", 15000),
             ]
 
             for nome, desc, qtd in eventos_para_criar:
@@ -152,12 +152,12 @@ class Comprador(HttpUser):
 
     @task(10)
     def listar_vitrine(self):
-        """Consulta vitrine pública (exercita cache Redis e atualiza IDs de eventos)."""
+        """Consulta vitrine pública (exercita cache Valkey e atualiza IDs de eventos)."""
         self._atualizar_catalogo()
 
     @task(6)
     def detalhe_evento(self):
-        """Consulta detalhes de um evento aleatório (exercita cache-aside Redis distribuído)."""
+        """Consulta detalhes de um evento aleatório (exercita cache-aside Valkey distribuído)."""
         event_id = None
         if self.eventos_conhecidos:
             event_id = random.choice(self.eventos_conhecidos)["id"]
@@ -226,12 +226,12 @@ class Comprador(HttpUser):
 
     @task(3)
     def meus_ingressos(self):
-        """Lista os ingressos do usuário logado (exercita joins e consultas no RDS)."""
+        """Lista os ingressos do usuário logado (exercita joins e consultas no PostgreSQL)."""
         self.client.get("/ingressos", headers=self.headers, name="/ingressos")
 
     @task(2)
     def baixar_ingresso(self):
-        """Se o usuário adquiriu ingressos, solicita URL presigned de download (exercita S3 e worker)."""
+        """Se o usuário adquiriu ingressos, solicita URL presigned de download (exercita Garage e worker)."""
         if not self.ingressos_ids:
             return
 
@@ -242,7 +242,7 @@ class Comprador(HttpUser):
             name="/ingressos/[id]/download",
             catch_response=True,
         ) as response:
-            # 200 = PDF pronto no S3, 409 = worker ainda processando na fila
+            # 200 = PDF pronto no Garage, 409 = worker ainda processando na fila
             if response.status_code in (200, 409):
                 response.success()
             else:
@@ -260,16 +260,14 @@ class Comprador(HttpUser):
 # desativa a edição dos campos "Number of users" e "Spawn rate" (pois o script assume o controle).
 #
 # - Para usar a Interface Web preenchendo 250 usuários e 25 spawn rate:
-#     uv run locust -f tests/load/locustfile.py --host "$ALB_URL"
+#     uv run locust -f tests/load/locustfile.py --host "$API_URL"
 #
 # - Para rodar o shape automatizado via terminal (headless):
-#     USE_AUTO_SCALING_SHAPE=1 uv run locust -f tests/load/locustfile.py --host "$ALB_URL" --headless
+#     USE_AUTO_SCALING_SHAPE=1 uv run locust -f tests/load/locustfile.py --host "$API_URL" --headless
 
 if os.getenv("USE_AUTO_SCALING_SHAPE", "0").lower() in ("1", "true"):
     class AutoScalingShape(LoadTestShape):
-        """Shape com perfil calibrado para elevar a CPU da t3.micro acima de 70% por > 1 minuto
-        e disparar o scale out de 1 para 2 instâncias no ASG.
-        """
+        """Shape com perfil calibrado para testes de pico de carga contínua."""
 
         etapas = [
             # (tempo_acumulado_segundos, usuarios, taxa_spawn)

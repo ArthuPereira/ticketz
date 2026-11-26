@@ -7,12 +7,21 @@ import urllib.request
 
 ADMIN_URL = os.environ.get("GARAGE_ADMIN_URL", "http://garage:3903")
 ADMIN_TOKEN = os.environ.get("GARAGE_ADMIN_TOKEN", "ticketz-garage-admin-token")
-ACCESS_KEY = os.environ.get("S3_ACCESS_KEY_ID", "GK0102030405060708090a0b0c")
-SECRET_KEY = os.environ.get(
-    "S3_SECRET_ACCESS_KEY",
-    "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+ACCESS_KEY = os.environ.get(
+    "STORAGE_ACCESS_KEY_ID",
+    os.environ.get("S3_ACCESS_KEY_ID", "GK0102030405060708090a0b0c"),
 )
-BUCKET_NAME = os.environ.get("S3_BUCKET", "ticketz-files-local")
+SECRET_KEY = os.environ.get(
+    "STORAGE_SECRET_ACCESS_KEY",
+    os.environ.get(
+        "S3_SECRET_ACCESS_KEY",
+        "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    ),
+)
+BUCKET_NAME = os.environ.get(
+    "STORAGE_BUCKET",
+    os.environ.get("S3_BUCKET", "ticketz-files-local"),
+)
 
 
 def api_request(method: str, path: str, body: dict | list | None = None):
@@ -70,7 +79,7 @@ def main() -> None:
     else:
         print("Layout já configurado.")
 
-    # 2. Importar chave S3 se não existir
+    # 2. Importar chave de acesso se não existir
     try:
         api_request("GET", f"/v1/key?id={ACCESS_KEY}")
         print(f"Chave de acesso {ACCESS_KEY} já existe.")

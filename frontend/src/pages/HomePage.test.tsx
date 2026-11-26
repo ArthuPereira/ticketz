@@ -26,7 +26,7 @@ const event: Event = {
   ativo: true,
   atualizado_em: '2027-01-01T00:00:00Z',
   banner_key: 'banners/festival.jpg',
-  banner_url: 'https://s3.example.com/banner-temporario',
+  banner_url: 'https://storage.example.com/banner-temporario',
   criado_em: '2027-01-01T00:00:00Z',
   data: '2027-12-01T23:30:00Z',
   descricao: 'Uma noite especial.',

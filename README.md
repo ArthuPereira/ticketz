@@ -48,7 +48,7 @@ graph TD
 ├── migrations/              # Migrações do banco de dados relacional (PostgreSQL)
 ├── src/
 │   ├── main.py              # Ponto de entrada da API FastAPI e entrega da SPA
-│   ├── core/                # Configurações, banco, cache (Valkey), fila (RabbitMQ), S3 (Garage) e logs (DynamoDB)
+│   ├── core/                # Configurações, banco, cache (Valkey), fila (RabbitMQ), storage (Garage) e logs (DynamoDB)
 │   ├── auth/                # Autenticação JWT e controle de acesso
 │   ├── evento/              # Gestão de eventos, vitrine cacheada e upload de banners
 │   ├── ingresso/            # Compra atômica, listagem, download via Presigned URL e reprocessamento

@@ -9,7 +9,7 @@ from src.auth.dependencies import get_current_user
 from src.core.database import get_db
 from src.core.models import Ingresso, StatusIngresso, Usuario
 from src.core.queue import publicar_ingresso
-from src.core.s3 import gerar_presigned_download_url
+from src.core.storage import gerar_presigned_download_url
 from src.ingresso.exceptions import ErroNegocio
 from src.ingresso.schema import (
     IngressoDownloadResponse,

@@ -15,10 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from src.core.action_log import ensure_dynamodb_table_sync
-from src.core.aws import get_dynamodb_resource, get_s3_client
-from src.core.cache import get_redis_client
+from src.core.cache import get_cache_client
 from src.core.database import get_db
+from src.core.dynamodb import get_dynamodb_resource
 from src.core.settings import settings
+from src.core.storage import get_storage_client
 from src.main import app
 
 test_engine = create_async_engine(settings.database_url, poolclass=NullPool)
@@ -50,7 +51,7 @@ def _limpar_dynamodb():
 
 @pytest.fixture(autouse=True)
 async def clean_database_and_cache():
-    """Garante tabelas do Postgres, Redis e DynamoDB limpos para cada teste."""
+    """Garante tabelas do Postgres, Valkey e DynamoDB limpos para cada teste."""
     async with TestSessionLocal() as session:
         await session.execute(
             text(
@@ -59,9 +60,9 @@ async def clean_database_and_cache():
         )
         await session.commit()
 
-    redis = get_redis_client()
+    cache = get_cache_client()
     try:
-        await redis.flushdb()
+        await cache.flushdb()
     except Exception:
         pass
 
@@ -78,7 +79,7 @@ async def clean_database_and_cache():
         await session.commit()
 
     try:
-        await redis.flushdb()
+        await cache.flushdb()
     except Exception:
         pass
 
@@ -97,7 +98,7 @@ async def criar_usuario_e_token(
     client: AsyncClient,
     email: str,
     papel: str = "organizer",
-    nome: str = "Org AWS",
+    nome: str = "Org Infra",
 ) -> tuple[int, str]:
     res = await client.post(
         "/auth/register",
@@ -115,7 +116,7 @@ async def criar_usuario_e_token(
 async def criar_evento_helper(
     client: AsyncClient,
     token: str,
-    nome: str = "Evento AWS",
+    nome: str = "Evento Infra",
     total_ingressos: int = 10,
 ) -> dict:
     data_futura = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
@@ -134,7 +135,7 @@ async def criar_evento_helper(
 
 
 # =========================================================================
-# 5A: S3 e Banner
+# 5A: Object Storage (Garage) e Banner
 # =========================================================================
 
 
@@ -212,10 +213,10 @@ async def test_banner_valido_upload_sucesso_e_presigned_url():
         assert data["banner_url"] is not None
         assert "http" in data["banner_url"]
 
-        # Verifica se o objeto existe no bucket real do S3
-        s3 = get_s3_client()
-        head = s3.head_object(
-            Bucket=settings.s3_bucket_banners, Key=data["banner_key"]
+        # Verifica se o objeto existe no bucket real do Garage
+        storage = get_storage_client()
+        head = storage.head_object(
+            Bucket=settings.storage_bucket_banners, Key=data["banner_key"]
         )
         assert head["ContentLength"] == len(img_bytes)
 
@@ -253,18 +254,18 @@ async def test_segundo_upload_remove_objeto_antigo():
         key2 = res2.json()["banner_key"]
         assert key1 != key2
 
-        s3 = get_s3_client()
+        storage = get_storage_client()
         # Novo objeto existe
-        head2 = s3.head_object(Bucket=settings.s3_bucket_banners, Key=key2)
+        head2 = storage.head_object(Bucket=settings.storage_bucket_banners, Key=key2)
         assert head2["ContentLength"] == len(img2)
 
         # Objeto antigo foi removido
         with pytest.raises(ClientError):
-            s3.head_object(Bucket=settings.s3_bucket_banners, Key=key1)
+            storage.head_object(Bucket=settings.storage_bucket_banners, Key=key1)
 
 
 # =========================================================================
-# 5B: Redis e Cache-Aside
+# 5B: Valkey e Cache-Aside
 # =========================================================================
 
 
@@ -410,20 +411,20 @@ async def test_dois_usuarios_consultando_mesmo_evento_veem_apenas_proprio_meu_in
 
 
 @pytest.mark.asyncio
-async def test_redis_parado_degrada_graciosamente_e_health_ready_indica_erro():
+async def test_cache_parado_degrada_graciosamente_e_health_ready_indica_erro():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        _, token = await criar_usuario_e_token(client, "orgredisfora@teste.com")
+        _, token = await criar_usuario_e_token(client, "orgcachefora@teste.com")
         evento = await criar_evento_helper(client, token)
         ev_id = evento["id"]
 
-        # Simula falha geral no Redis
-        with patch("src.core.cache.get_redis_client") as mock_get_redis:
-            mock_redis = mock_get_redis.return_value
-            mock_redis.get.side_effect = RedisError("Connection refused")
-            mock_redis.set.side_effect = RedisError("Connection refused")
-            mock_redis.ping.side_effect = RedisError("Connection refused")
+        # Simula falha geral no Valkey
+        with patch("src.core.cache.get_cache_client") as mock_get_cache:
+            mock_cache = mock_get_cache.return_value
+            mock_cache.get.side_effect = RedisError("Connection refused")
+            mock_cache.set.side_effect = RedisError("Connection refused")
+            mock_cache.ping.side_effect = RedisError("Connection refused")
 
             # A rota deve responder 200 normalmente com os dados do banco
             res = await client.get(f"/eventos/{ev_id}")
@@ -431,13 +432,13 @@ async def test_redis_parado_degrada_graciosamente_e_health_ready_indica_erro():
             assert res.headers.get("X-Cache") == "MISS"
             assert res.json()["nome"] == evento["nome"]
 
-            # Health ready deve indicar 503 com redis em erro
+            # Health ready deve indicar 503 com valkey em erro
             hr = await client.get("/health/ready")
             assert hr.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
             dados_hr = hr.json()
             assert dados_hr["status"] == "unhealthy"
-            assert dados_hr["redis"] == "error"
-            assert dados_hr["rds"] == "ok"
+            assert dados_hr["valkey"] == "error"
+            assert dados_hr["postgres"] == "ok"
 
 
 # =========================================================================
@@ -603,8 +604,8 @@ async def test_health_ready_e_cache_stats():
         assert res_ready.status_code == 200
         dados = res_ready.json()
         assert dados["status"] == "ready"
-        assert dados["rds"] == "ok"
-        assert dados["redis"] == "ok"
+        assert dados["postgres"] == "ok"
+        assert dados["valkey"] == "ok"
         assert dados["dynamodb"] == "ok"
 
         res_stats = await client.get("/cache/stats")

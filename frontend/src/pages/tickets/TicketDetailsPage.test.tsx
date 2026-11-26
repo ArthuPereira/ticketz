@@ -137,7 +137,7 @@ describe('TicketDetailsPage', () => {
     ticketDetailMocks.getTicket.mockResolvedValue(readyTicket)
     ticketDetailMocks.getTicketDownload.mockResolvedValue({
       expira_em: 300,
-      url: 'https://s3.example.test/ticket.pdf?temporary=true',
+      url: 'https://storage.example.test/ticket.pdf?temporary=true',
     })
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')

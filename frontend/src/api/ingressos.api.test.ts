@@ -103,7 +103,7 @@ describe('API de ingressos', () => {
   it('obtém uma URL temporária de download sem armazená-la', async () => {
     const download = {
       expira_em: 300,
-      url: 'https://s3.example.test/ticket.pdf?signature=temporary',
+      url: 'https://storage.example.test/ticket.pdf?signature=temporary',
     }
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify(download), {

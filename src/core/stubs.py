@@ -24,7 +24,7 @@ async def registrar_action_log(
 
 
 async def invalidar_cache(*keys: str) -> None:
-    """Encaminha invalidações de cache para o Redis."""
+    """Encaminha invalidações de cache para o Valkey."""
     for k in keys:
         if k.startswith("evento:"):
             try:

@@ -23,7 +23,7 @@ from src.core.cache import (
 )
 from src.core.database import get_db
 from src.core.models import Evento, Ingresso, Usuario
-from src.core.s3 import delete_object, gerar_presigned_url, upload_banner
+from src.core.storage import delete_object, gerar_presigned_url, upload_banner
 from src.evento.dependencies import get_evento_do_organizador
 from src.evento.schema import (
     ActionLogPagina,
@@ -84,7 +84,7 @@ async def criar_evento(
         },
     )
 
-    # Invalidação do cache Redis (sobe a versão da lista)
+    # Invalidação do cache Valkey (sobe a versão da lista)
     await invalidar_escrita_evento(novo_evento.id)
 
     resp = EventoResponse.model_validate(novo_evento)
@@ -287,7 +287,7 @@ async def atualizar_evento(
         dados={"antes": dados_anteriores, "depois": dados_novos},
     )
 
-    # Invalidação do cache Redis
+    # Invalidação do cache Valkey
     await invalidar_escrita_evento(evento.id)
 
     resp = EventoResponse.model_validate(evento)
@@ -319,7 +319,7 @@ async def deletar_evento(
         dados={"nome": evento.nome, "organizador_id": evento.organizador_id},
     )
 
-    # Invalidação do cache Redis
+    # Invalidação do cache Valkey
     await invalidar_escrita_evento(evento.id)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -336,10 +336,10 @@ async def post_banner_evento(
     arquivo: Annotated[UploadFile, File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """Upload multipart (campo 'arquivo') de até 5MB em JPEG/PNG/WebP para o bucket S3."""
+    """Upload multipart (campo 'arquivo') de até 5MB em JPEG/PNG/WebP para o object storage (Garage)."""
     antigo_key = evento.banner_key
 
-    # Upload para o S3 com validação via Pillow
+    # Upload para o Garage com validação via Pillow
     nova_key = await upload_banner(evento.id, arquivo)
 
     evento.banner_key = nova_key
@@ -357,7 +357,7 @@ async def post_banner_evento(
             detail="Falha ao salvar referência do banner no banco de dados",
         )
 
-    # Apaga o objeto antigo no S3 (sem falhar a requisição se der erro)
+    # Apaga o objeto antigo no Garage (sem falhar a requisição se der erro)
     if antigo_key and antigo_key != nova_key:
         await delete_object(antigo_key)
 
@@ -369,7 +369,7 @@ async def post_banner_evento(
         dados={"banner_key": nova_key},
     )
 
-    # Invalidação do cache Redis
+    # Invalidação do cache Valkey
     await invalidar_escrita_evento(evento.id)
 
     resp = EventoResponse.model_validate(evento)

@@ -73,7 +73,7 @@ describe('API da vitrine de eventos', () => {
     expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal)
   })
 
-  it('obtém as métricas públicas do cache Redis', async () => {
+  it('obtém as métricas públicas do cache Valkey', async () => {
     const stats = { hit_rate_percent: 75, hits: 3, misses: 1, total: 4 }
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify(stats), {

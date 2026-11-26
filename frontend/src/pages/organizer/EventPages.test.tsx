@@ -138,7 +138,7 @@ describe('páginas de criação e edição de evento', () => {
     eventPageMocks.uploadEventBanner.mockResolvedValue({
       ...event,
       banner_key: 'eventos/42/banner.png',
-      banner_url: 'https://s3.example.test/banner.png',
+      banner_url: 'https://storage.example.test/banner.png',
     })
     const user = userEvent.setup()
 

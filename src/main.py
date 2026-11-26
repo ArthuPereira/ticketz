@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.auth.router import router as auth_router
 from src.core.action_log import ensure_dynamodb_table
-from src.core.cache import close_redis_client
+from src.core.cache import close_cache_client
 from src.core.settings import settings
 from src.evento.router import router as evento_router
 from src.health import router as health_router
@@ -22,7 +22,7 @@ ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 async def lifespan(app: FastAPI):
     await ensure_dynamodb_table()
     yield
-    await close_redis_client()
+    await close_cache_client()
 
 
 app = FastAPI(

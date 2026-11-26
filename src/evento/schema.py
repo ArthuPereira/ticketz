@@ -12,7 +12,7 @@ class EventoBase(BaseModel):
         description="Data e hora da realização com fuso horário obrigatório (ISO 8601)",
     )
     total_ingressos: int = Field(..., gt=0, description="Quantidade total de ingressos à venda")
-    banner_key: Optional[str] = Field(None, max_length=255, description="Chave do banner no S3")
+    banner_key: Optional[str] = Field(None, max_length=255, description="Chave do banner no object storage")
 
 
 # schema para criar evento (POST /eventos)

@@ -210,7 +210,7 @@ async def test_compra_valida():
         assert data["evento"]["id"] == ev_id
         assert data["evento"]["nome"] == "Rock Festival"
         assert "codigo" not in data  # UUID protegido
-        assert "pdf_key" not in data  # S3 key protegida
+        assert "pdf_key" not in data  # chave do PDF no storage protegida
 
         # Confere estoque reduzido para 4
         ev_res = await client.get(f"/eventos/{ev_id}")
@@ -409,7 +409,7 @@ async def test_obter_ingresso_de_outro_usuario_retorna_404():
 
 # 10. queue.publicar_ingresso lançando exceção -> Compra continua 201, ingresso PENDING, erro logado
 @pytest.mark.asyncio
-async def test_falha_na_fila_sns_mantem_compra_201():
+async def test_falha_na_fila_mantem_compra_201():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -419,10 +419,10 @@ async def test_falha_na_fila_sns_mantem_compra_201():
         _, user_token = await criar_usuario_e_token(client, "u1@test.com")
         ev_id = await criar_evento_teste(client, org_token)
 
-        # Mock para simular falha no envio para o SNS
+        # Mock para simular falha no envio para o RabbitMQ
         with patch(
             "src.ingresso.service.publicar_ingresso",
-            side_effect=RuntimeError("SNS indisponivel"),
+            side_effect=RuntimeError("RabbitMQ indisponível"),
         ):
             res = await client.post(
                 f"/eventos/{ev_id}/ingressos",

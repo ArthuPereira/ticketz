@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from src.core.action_log import registrar_log
 from src.core.database import AsyncSessionLocal
 from src.core.models import Ingresso, StatusIngresso
-from src.core.s3 import put_ticket_pdf
+from src.core.storage import put_ticket_pdf
 from src.core.settings import settings
 from worker.pdf import DadosIngressoPDF, gerar_pdf
 
@@ -124,7 +124,7 @@ async def marcar_failed(ingresso_id: Optional[int]) -> bool:
             entidade=f"ingresso#{ingresso_id}",
             acao="TICKET_FAILED",
             usuario_id=None,
-            dados={"motivo": "Excedido maxReceiveCount"},
+            dados={"motivo": "Excedido limite máximo de tentativas"},
         )
     return alterado
 
@@ -135,7 +135,7 @@ async def processar(ingresso_id: int) -> None:
     2. Verifica idempotência (se READY, retorna imediatamente).
     3. Simula delay configurável (WORKER_DELAY_SECONDS) se definido.
     4. Gera PDF com QR Code em memória.
-    5. Faz upload para o bucket S3 em chave determinística.
+    5. Faz upload para o object storage (Garage) em chave determinística.
     6. Atualiza status no banco para READY de forma idempotente.
     7. Registra log TICKET_READY no DynamoDB."""
     # 1. Carrega ingresso + evento + usuário
@@ -164,11 +164,11 @@ async def processar(ingresso_id: int) -> None:
     )
     pdf_bytes = await asyncio.to_thread(gerar_pdf, dados_pdf)
 
-    # 5. Upload para o S3 com chave determinística
+    # 5. Upload para o object storage (Garage) com chave determinística
     key = f"eventos/{ingresso.evento_id}/ingressos/{ingresso.id}.pdf"
     await asyncio.to_thread(put_ticket_pdf, key, pdf_bytes)
 
-    # 6. Atualiza no RDS para READY (idempotência no banco)
+    # 6. Atualiza no PostgreSQL para READY (idempotência no banco)
     atualizou = await marcar_ready(ingresso.id, key)
 
     # 7. Registra auditoria no DynamoDB (apenas se foi este worker que atualizou)

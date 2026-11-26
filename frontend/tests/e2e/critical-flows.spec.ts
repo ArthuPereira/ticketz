@@ -175,7 +175,7 @@ test('usuário se cadastra, compra, acompanha o processamento e baixa o PDF', as
   let downloadRequests = 0
   const unexpectedRequests: string[] = []
 
-  await context.route('https://s3.ticketz.test/**', async (route) => {
+  await context.route('https://storage.ticketz.test/**', async (route) => {
     await route.fulfill({
       body: '%PDF-1.4\n% Ticketz E2E\n',
       contentType: 'application/pdf',
@@ -248,7 +248,7 @@ test('usuário se cadastra, compra, acompanha o processamento e baixa o PDF', as
       downloadRequests += 1
       await fulfillJson(route, {
         expira_em: 300,
-        url: 'https://s3.ticketz.test/ingresso-91.pdf?signature=temporaria',
+        url: 'https://storage.ticketz.test/ingresso-91.pdf?signature=temporaria',
       })
       return
     }
@@ -395,7 +395,7 @@ test('organizador cria, envia banner, edita, consulta logs e desativa o evento',
       managedEvent = {
         ...managedEvent,
         banner_key: 'eventos/42/banner.png',
-        banner_url: 'https://s3.ticketz.test/banner.png?signature=temporaria',
+        banner_url: 'https://storage.ticketz.test/banner.png?signature=temporaria',
       }
       activeEvents = [managedEvent]
       await fulfillJson(route, managedEvent)

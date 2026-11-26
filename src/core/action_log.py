@@ -10,7 +10,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 from fastapi import HTTPException, status
 
-from src.core.aws import get_dynamodb_client, get_dynamodb_resource
+from src.core.dynamodb import get_dynamodb_client, get_dynamodb_resource
 from src.core.settings import settings
 
 logger = logging.getLogger("ticketz.action_log")

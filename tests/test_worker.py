@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from src.core.action_log import ensure_dynamodb_table_sync
-from src.core.aws import get_dynamodb_resource, get_s3_client
-from src.core.cache import get_redis_client
+from src.core.cache import get_cache_client
 from src.core.database import get_db
+from src.core.dynamodb import get_dynamodb_resource
 from src.core.models import Ingresso, StatusIngresso
 from src.core.queue import declare_rabbitmq_topology, publicar_ingresso, purgar_filas
 from src.core.settings import settings
+from src.core.storage import get_storage_client
 from src.main import app
 from worker.handler import (
     ErroPermanente,
@@ -88,9 +89,9 @@ async def clean_database_cache_and_queue():
         )
         await session.commit()
 
-    redis = get_redis_client()
+    cache = get_cache_client()
     try:
-        await redis.flushdb()
+        await cache.flushdb()
     except Exception:
         pass
 
@@ -108,7 +109,7 @@ async def clean_database_cache_and_queue():
         await session.commit()
 
     try:
-        await redis.flushdb()
+        await cache.flushdb()
     except Exception:
         pass
 
@@ -215,7 +216,7 @@ def test_extracao_mensagem_fila():
 
 
 @pytest.mark.asyncio
-async def test_processar_ingresso_sucesso_s3_e_dynamodb():
+async def test_processar_ingresso_sucesso_storage_e_dynamodb():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -244,10 +245,10 @@ async def test_processar_ingresso_sucesso_s3_e_dynamodb():
             assert ingresso_db.pdf_key == f"eventos/{evento['id']}/ingressos/{ing_id}.pdf"
             assert ingresso_db.pronto_em is not None
 
-        # Verifica no Garage S3 se o PDF existe
-        s3 = get_s3_client()
-        head = s3.head_object(
-            Bucket=settings.s3_bucket_tickets, Key=ingresso_db.pdf_key
+        # Verifica no Garage se o PDF existe
+        storage = get_storage_client()
+        head = storage.head_object(
+            Bucket=settings.storage_bucket_tickets, Key=ingresso_db.pdf_key
         )
         assert head["ContentLength"] > 1000
 
@@ -497,8 +498,8 @@ async def test_worker_max_tentativas_marca_failed():
         await purgar_filas()
         await publicar_ingresso(ing_id, attempt=settings.RABBITMQ_MAX_RETRIES)
 
-        # Simula erro de S3 ou banco durante o processamento
-        with patch("worker.__main__.processar", side_effect=Exception("S3 Indisponível")):
+        # Simula erro de storage ou banco durante o processamento
+        with patch("worker.__main__.processar", side_effect=Exception("Storage Indisponível")):
             parar = asyncio.Event()
             await loop_worker(parar, max_iterations=1)
 

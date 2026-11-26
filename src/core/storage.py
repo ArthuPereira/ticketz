@@ -1,15 +1,17 @@
 import asyncio
+from functools import lru_cache
 from io import BytesIO
 import logging
-from typing import Optional
+from typing import Any, Optional
 import uuid
+import boto3
+from botocore.client import Config
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image
 
-from src.core.aws import get_s3_client, get_s3_public_client
 from src.core.settings import settings
 
-logger = logging.getLogger("ticketz.s3")
+logger = logging.getLogger("ticketz.storage")
 
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 MAX_DIMENSION = 8000
@@ -28,15 +30,45 @@ CONTENT_TYPE_MAP = {
 }
 
 
+def _get_storage_kwargs(endpoint_url: str | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "region_name": settings.STORAGE_REGION,
+        "config": Config(
+            s3={"addressing_style": "path"},
+            signature_version="s3v4",
+        ),
+    }
+    if endpoint_url:
+        kwargs["endpoint_url"] = endpoint_url
+    if settings.STORAGE_ACCESS_KEY_ID:
+        kwargs["aws_access_key_id"] = settings.STORAGE_ACCESS_KEY_ID
+    if settings.STORAGE_SECRET_ACCESS_KEY:
+        kwargs["aws_secret_access_key"] = settings.STORAGE_SECRET_ACCESS_KEY
+    return kwargs
+
+
+@lru_cache
+def get_storage_client():
+    """Retorna cliente de object storage para operações internas (upload, delete, head) no Garage."""
+    return boto3.client("s3", **_get_storage_kwargs(settings.STORAGE_ENDPOINT_URL))
+
+
+@lru_cache
+def get_storage_public_client():
+    """Retorna cliente de object storage configurado com o endpoint público para assinar presigned URLs no Garage."""
+    endpoint = settings.STORAGE_PUBLIC_ENDPOINT_URL or settings.STORAGE_ENDPOINT_URL
+    return boto3.client("s3", **_get_storage_kwargs(endpoint))
+
+
 def gerar_presigned_url(key: Optional[str], expires_in: int = 3600) -> Optional[str]:
-    """Gera uma presigned URL temporária para leitura do objeto no S3/Garage."""
+    """Gera uma presigned URL temporária para leitura do objeto no Garage."""
     if not key:
         return None
     try:
-        s3 = get_s3_public_client()
-        return s3.generate_presigned_url(
+        storage_client = get_storage_public_client()
+        return storage_client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": settings.s3_bucket_banners, "Key": key},
+            Params={"Bucket": settings.storage_bucket_banners, "Key": key},
             ExpiresIn=expires_in,
         )
     except Exception as e:
@@ -45,7 +77,7 @@ def gerar_presigned_url(key: Optional[str], expires_in: int = 3600) -> Optional[
 
 
 async def upload_banner(evento_id: int, arquivo: UploadFile) -> str:
-    """Valida o arquivo de banner (tamanho, formato real, dimensões) e realiza o upload para o S3."""
+    """Valida o arquivo de banner (tamanho, formato real, dimensões) e realiza o upload para o Garage."""
     # 1. Ler até MAX+1 bytes para conferir tamanho
     conteudo = await arquivo.read(MAX_FILE_SIZE + 1)
     if len(conteudo) > MAX_FILE_SIZE:
@@ -86,16 +118,16 @@ async def upload_banner(evento_id: int, arquivo: UploadFile) -> str:
     except Exception as e:
         logger.warning("Falha na validação de dimensões da imagem: %s", e)
 
-    # 4. Gerar chave única no S3
+    # 4. Gerar chave única no object storage
     extensao = FORMAT_EXT_MAP[formato]
     chave = f"eventos/{evento_id}/banner-{uuid.uuid4().hex[:8]}.{extensao}"
     content_type = CONTENT_TYPE_MAP[formato]
 
     # 5. Upload via threadpool
     def _upload():
-        s3 = get_s3_client()
-        s3.put_object(
-            Bucket=settings.s3_bucket_banners,
+        storage_client = get_storage_client()
+        storage_client.put_object(
+            Bucket=settings.storage_bucket_banners,
             Key=chave,
             Body=conteudo,
             ContentType=content_type,
@@ -106,10 +138,10 @@ async def upload_banner(evento_id: int, arquivo: UploadFile) -> str:
 
 
 def put_ticket_pdf(key: str, content: bytes) -> None:
-    """Envia o arquivo PDF do ingresso para o S3 de forma síncrona (destinado ao uso com asyncio.to_thread)."""
-    s3 = get_s3_client()
-    s3.put_object(
-        Bucket=settings.s3_bucket_tickets,
+    """Envia o arquivo PDF do ingresso para o Garage de forma síncrona (destinado ao uso com asyncio.to_thread)."""
+    storage_client = get_storage_client()
+    storage_client.put_object(
+        Bucket=settings.storage_bucket_tickets,
         Key=key,
         Body=content,
         ContentType="application/pdf",
@@ -125,11 +157,11 @@ def gerar_presigned_download_url(
     if not key:
         return None
     try:
-        s3 = get_s3_public_client()
-        return s3.generate_presigned_url(
+        storage_client = get_storage_public_client()
+        return storage_client.generate_presigned_url(
             "get_object",
             Params={
-                "Bucket": settings.s3_bucket_tickets,
+                "Bucket": settings.storage_bucket_tickets,
                 "Key": key,
                 "ResponseContentType": "application/pdf",
                 "ResponseContentDisposition": f'attachment; filename="ingresso-{ingresso_id}.pdf"',
@@ -142,15 +174,15 @@ def gerar_presigned_download_url(
 
 
 async def delete_object(key: Optional[str]) -> None:
-    """Remove um objeto do bucket de banners no S3 sem interromper a requisição em caso de falha."""
+    """Remove um objeto do bucket de banners no Garage sem interromper a requisição em caso de falha."""
     if not key:
         return
 
     def _delete():
-        s3 = get_s3_client()
-        s3.delete_object(Bucket=settings.s3_bucket_banners, Key=key)
+        storage_client = get_storage_client()
+        storage_client.delete_object(Bucket=settings.storage_bucket_banners, Key=key)
 
     try:
         await asyncio.to_thread(_delete)
     except Exception as e:
-        logger.warning("Falha ao remover objeto %s do S3: %s", key, e)
+        logger.warning("Falha ao remover objeto %s do storage: %s", key, e)
